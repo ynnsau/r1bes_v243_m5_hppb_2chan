@@ -35,6 +35,12 @@ now available in the main workspace; the earlier compile worktree is preserved.
 
 Setup evidence: `logs/workflow_gap_fill_20261015/`. Full validation receipts
 are under `logs/validation/`; they identify the exact tested source contents.
+Slurm job 239119 passed the complete gate: 29 functional RTL cases, one
+maintained XFAIL, and 64 workflow-tool tests. The source-bound receipt is
+`logs/validation/20261015T204141Z_1457499/validation.json`. A separate clean
+clone of `fe8cdcd` passed all 64 tool tests, resolved both simulation file
+lists entirely from tracked files, and produced the expected missing-IP
+restoration plan. No new FPGA compile or board operation was launched.
 
 Issue: validate the fixed-offset CMD-P translation-cache emulator on SPR5
 
@@ -102,6 +108,10 @@ Source baseline: `origin/wppp_atc` at `b92f049`.
     the notification truncation regression.
 
 Evidence (ignored local run artifacts):
+
+The following historical evidence paths belong to the preserved
+`/research/yans3/gitdoc/r1bes_v243_m5_hppb_2chan_wppp_atc_dev` worktree.
+They are not fresh-run results from the maintained checkout above.
 
 - `wppp_sim/logs/full_20261015T192431Z/summary.json`
 - `wppp_sim/logs/repro_20261015T192435Z/summary.json`
