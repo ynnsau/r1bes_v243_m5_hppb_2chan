@@ -213,7 +213,7 @@ module wppp_integration_tb #(
         input logic [63:0] va,
         input int unsigned count
     );
-        return {6'b0, 16'(count), va[47:6]};
+        return {va[47:0], 16'(count)};
     endfunction
 
     task automatic record_error(input string message);

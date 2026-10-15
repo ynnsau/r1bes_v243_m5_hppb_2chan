@@ -12,7 +12,7 @@ RUN_STAMP := $(RUN_STAMP)
 QUICK_LOG_DIR ?= logs/quartus_quick_$(RUN_STAMP)
 FULL_COMPILE_LOG_DIR ?= logs/quartus_full_$(RUN_STAMP)
 
-.PHONY: all sim-smoke sim-focused sim-full sim-repro sim-integration-atc sim-integration-smoke sim-integration-focused sim-integration-full sim-integration-stress quartus-ip-check quartus-ip-plan quartus-preflight quartus-quick quartus-full test-tools clean-sim help
+.PHONY: all sim-smoke sim-focused sim-full sim-repro sim-integration-atc sim-atc-directed sim-validate sim-integration-smoke sim-integration-focused sim-integration-full sim-integration-stress quartus-ip-check quartus-ip-plan quartus-preflight quartus-quick quartus-full test-tools clean-sim help
 
 all: sim-smoke
 
@@ -21,6 +21,19 @@ sim-smoke sim-focused sim-full sim-repro:
 
 sim-integration-atc:
 	$(MAKE) -C wppp_integration_sim sim-atc WORKFLOW_NOTIFY=$(WORKFLOW_NOTIFY)
+
+sim-atc-directed:
+	$(MAKE) -C wppp_integration_sim sim-atc-directed WORKFLOW_NOTIFY=$(WORKFLOW_NOTIFY) JOBS=$(JOBS)
+
+# Sequential suite invocations prevent recompiling a library used by workers.
+sim-validate:
+	$(MAKE) test-tools
+	$(MAKE) sim-full
+	$(MAKE) sim-repro
+	$(MAKE) sim-integration-full
+	$(MAKE) sim-integration-stress
+	$(MAKE) sim-integration-atc
+	$(MAKE) sim-atc-directed
 
 sim-integration-smoke:
 	$(MAKE) -C wppp_integration_sim sim-smoke WORKFLOW_NOTIFY=$(WORKFLOW_NOTIFY) JOBS=$(JOBS)
@@ -103,6 +116,8 @@ help:
 	@echo "  sim-full        focused tests plus request-ID wrap"
 	@echo "  sim-repro       classify the range-head bug as XFAIL"
 	@echo "  sim-integration-atc      generated-IP ATC cold-miss/fill/hit path"
+	@echo "  sim-atc-directed        translation/flush/pressure/ABI/CDC regression"
+	@echo "  sim-validate            all maintained suites plus known-defect classification"
 	@echo "  sim-integration-smoke    AXI host pass-through plus one full hint"
 	@echo "  sim-integration-focused  smoke plus dual-engine/concurrent traffic"
 	@echo "  sim-integration-full     focused plus inactive-HPPB isolation"

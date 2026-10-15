@@ -79,8 +79,8 @@ wppp_translation_stage #(.LEGACY_DIRECT_MODE(1'b1)) ...
 This mode bypasses cache lookup, translation latency, page splitting, PA-side
 range guarding, MSHR behavior, and cache flush. It exists solely so changes to
 the production front end do not silently reinterpret old cases. Production
-selects the new 16/42 decoder and translated path; that mode needs a separate
-directed test set.
+selects the 48/16 CMD-P decoder and translated path, exercised by the separate
+ATC integration and directed test targets.
 
 ## Explicit Contracts
 
@@ -111,7 +111,32 @@ directed test set.
 | `RUN_INT_NCP_BACKPRESSURE` | Stress | Independently holds NCP AW and W, checks stable payloads, holds BVALID low through the transfer while checking BREADY, and verifies exact CPU writes. |
 | `RUN_INT_OUT_OF_ORDER` | Stress | Captures four requests from each engine, returns each channel in reverse ID order, and checks LUT-based address/data restoration. |
 | `RUN_INT_HINT_SEQUENCE` | Stress | Checks an off-page write, sparse/zero slots, two safely separated hint lines, selector continuity, both engines, and exact copied data. |
-| `RUN_INT_ATC_COLD_HIT` | ATC | Uses the production 16/42 record: the first reference misses and is dropped, the 128-cycle service inserts one translation, and a repeated reference hits and completes exact fake-MC-to-CPU copies. |
+| `RUN_INT_ATC_COLD_HIT` | ATC | Uses the production 48/16 record: the first reference misses and is dropped, delayed service inserts one translation, and a repeated reference hits and completes exact fake-MC-to-CPU copies. |
+
+`wppp_atc_directed_tb` uses full production cache geometry, generated RAM/FIFO
+models, the translation stage, hint snoop, and statistics CDC. It drives public
+ports; hierarchical read-only observations confirm that requested corner cases
+were reached. No internal cache/MSHR state is forced.
+
+| Test | What it checks |
+| --- | --- |
+| `RUN_ATC_TIMER_REUSE` | Simultaneous old-miss completion/new-miss allocation, eventual fill and MSHR release, and exact 440-cycle request / 441-cycle RAM-commit latency. |
+| `RUN_ATC_READY_RACE` | Ready withdrawn at the transfer edge; no unaccepted enqueue pulse and exactly one eventual accepted fragment. |
+| `RUN_ATC_FILL_PHASES` | Seven lookup timings around a due fill, including a request already in the RAM pipeline; exactly one unique admission/insertion and an eventual hit. |
+| `RUN_ATC_PAGES` | One-, two-, and three-page hints, selector retention, mixed hit/miss continuation, and fill/lookup overlap. |
+| `RUN_ATC_MSHR` | Same-VPN coalescing, eight-way hashed-set saturation, counted rejection and recovery. |
+| `RUN_ATC_REPLACEMENT` | Nine competing tags in one eight-way set, round-robin eviction/reinsertion, separate bank and high VA-tag bits. |
+| `RUN_ATC_RANGE` | Exact-fit and rejected PA ranges, zero/overflow windows, invalid offset, malformed VA, and the 2^48 endpoint. |
+| `RUN_ATC_FLUSH` | Pending misses in timer slots above 255, arriving hints during sweep, blocked/queued fragments, cancellation accounting and subsequent cache miss. |
+| `RUN_ATC_PRESSURE` | Selected-engine backpressure, 32-entry decoded FIFO overflow/drop counts, ordered recovery, and independent other-engine readiness. |
+| `RUN_ATC_STATS_CDC` | Held multiword snapshots across unrelated clocks, bit/word coherence, and actual hit/miss/fill counters. |
+| `RUN_ATC_HINT_ABI` | Paper field order, zero-address slots, maximum count, unaligned/zero-count rejection, overlapping/off-page writes, and explicit packed-format compatibility. |
+| `RUN_ATC_MAX_HINT` | Unaligned 65,535-line hint spanning 1,025 pages: cold fills and exact translated fragments on repeat. |
+
+Timer-admission drops are currently unreachable during normal processing:
+the cache accepts every due insertion outside flush, making its slot reusable.
+The suite verifies simultaneous reuse instead of forcing an impossible stall.
+Tests establish digital CDC behavior, not physical metastability/MTBF.
 
 The request stage now transfers each FIFO head into an active-hint register.
 One-cacheline hints and final cachelines therefore remain owned by the request
@@ -120,18 +145,16 @@ stalled request has already been presented.
 
 ## Commands and Evidence
 
-Load Questa through the Quartus 26.1 module and run from the repository root:
+Run from the repository root through Slurm on SPR5:
 
 ```bash
-module load quartus/26.1
-make sim-integration-smoke
-make sim-integration-atc
-make sim-integration-focused
-make sim-integration-full
-make sim-integration-stress
+tools/run_spr5.sh simulation sim-integration-smoke
+tools/run_spr5.sh simulation sim-integration-atc
+tools/run_spr5.sh simulation sim-atc-directed
+tools/run_spr5.sh simulation sim-validate
 ```
 
-The equivalent local targets are:
+Inside an existing appropriately sized Slurm allocation, equivalent targets are:
 
 ```bash
 make -C wppp_integration_sim sim-full JOBS=4 WORKFLOW_NOTIFY=0
@@ -151,14 +174,12 @@ set `WORKFLOW_NOTIFY=0` for a silent local run.
 
 The next useful extensions at this same wrapping level are:
 
-1. a new-mode wrapper configuration with small cache geometry covering cold
-   miss, 128-cycle fill, later hit, coalescing, page splitting, PA rejection,
-   replacement, capacity drops, and flush;
-2. reset, enable, LUT-flush, maximum-count, ID-wrap, and address-boundary cases;
-3. error-response injection once the expected WPPP policy for RRESP/BRESP is
+1. randomized translated traffic with concurrent engine stalls and repeated
+   reset/flush, extending the directed production-geometry cases;
+2. error-response injection once the expected WPPP policy for RRESP/BRESP is
    specified;
-4. a defined producer contract or queue for a second hint-line write arriving
-   before the current eight-slot serialization completes.
+3. an optional deeper hint-line ingress queue if the measured whole-line drop
+   rate is too high. The current drop-on-busy policy is explicit and tested.
 
 Activating HPPB, modeling migration updates concurrently, or checking the CXL
 protocol itself requires a broader wrapper and is intentionally outside this

@@ -19,7 +19,7 @@ set_global_assignment -name PROJECT_OUTPUT_DIRECTORY output_files
 set_global_assignment -name FAMILY "Agilex 7"
 set_global_assignment -name DEVICE AGIB027R29A1E2VR3
 set_global_assignment -name FLOW_DISABLE_ASSEMBLER OFF
-set_global_assignment -name NUM_PARALLEL_PROCESSORS ALL
+set_global_assignment -name NUM_PARALLEL_PROCESSORS 20
 set_global_assignment -name GENERATE_COMPRESSED_SOF ON
 
 set_global_assignment -name VID_OPERATION_MODE "PMBUS MASTER"

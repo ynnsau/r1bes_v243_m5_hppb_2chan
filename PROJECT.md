@@ -1,6 +1,6 @@
 # WPPP Engineering Handoff
 
-Last updated: 2026-08-19 local time.
+Last updated: 2026-10-15 local time.
 
 This is the dense implementation reference for the current WPPP hardware. It
 is not the issue ledger or proof that a particular run passed. See
@@ -28,9 +28,9 @@ a software-visible buffer.
 | Stage | Active source | Contract |
 | --- | --- | --- |
 | Hint snoop | `common/prefetch/wppp_hint_snoop.sv`, instantiated by `common/afu/afu_top.sv` | On a channel-0 write-address match within the configured 4 KiB hint page, captures one 512-bit line, emits eight decoded slots, and counts an overlapping line write as a drop. |
-| Translation front end | `common/prefetch/wppp_translation_stage.sv` | Queues nonzero-count hints, splits at 4 KiB, coalesces misses for 128-cycle service, checks translated PA fragments, and holds a hit until the selected engine FIFO is ready. |
-| Translation cache | `common/prefetch/wppp_translation_cache*.sv` | Four banks x 16K sets x eight ways, per-set RR, inferred RAM, and a 16K-cycle POR/CSR row sweep. HPPB is disconnected. |
-| Top integration | `ed_top_wrapper_typ2.sv` | Selects production 16/42 translation mode; enables WPPP with `csr_prefetch_interval[31]`; arbitrates the two engines with HPPB only at the final AXI layer. |
+| Translation front end | `common/prefetch/wppp_translation_stage.sv` | Queues valid hints, splits at 4 KiB, coalesces misses for 440-cycle service, checks translated PA fragments, and holds a hit until the selected engine FIFO is ready. |
+| Translation cache | `common/prefetch/wppp_translation_cache*.sv` | Four banks x 16K sets x eight ways, per-set RR, generated RAM, and a 16K-cycle POR/CSR row sweep. HPPB is disconnected. |
+| Top integration | `ed_top_wrapper_typ2.sv` | Selects production 48/16 translation mode; enables WPPP with `csr_prefetch_interval[31]`; arbitrates the two engines with HPPB only at the final AXI layer. |
 | Read issue | `common/prefetch/wppp_hb_req.sv` | Queues packed hints, transfers each FIFO head into an active context, expands it into 64-byte reads, and allocates a rotating 10-bit request ID when AR handshakes. |
 | Address ownership | `common/prefetch/wppp_lut.sv` | Tracks 1024 valid IDs and stores ID-to-address mappings in `w4096_d64`; a response clears its valid bit. |
 | Read response | `common/prefetch/wppp_hb_resp.sv` | Keeps R ready, looks up `rid[9:0]`, and pipelines valid response payload plus recovered address. |
@@ -46,15 +46,15 @@ not instantiated by the active top.
 A packed hint is:
 
 ```text
-bits [63:58]  reserved; software writes zero
-bits [57:42]  cacheline count (16 bits; first-version maximum 128)
-bits [41:0]   VA[47:6]
+bits [63:16]  virtual byte address VA[47:0], 64-byte aligned
+bits [15:0]   cacheline count, 1 through 65535
 ```
 
-The snoop reconstructs the aligned VA as `{hint[41:0], 6'b0}`. Count zero is
-the only unused-slot marker in production; VA zero is not used to qualify
-validity. Reserved bits or a count above 128 make a nonzero slot invalid. The
-selector advances through all eight positions even when a position is unused.
+Address zero marks an unused slot. A nonzero VA with zero count or an
+unaligned VA is invalid. The translation stage rejects a hint whose end would
+exceed the unsigned 48-bit VA domain. The selector advances through all eight
+positions even when a position is unused. Explicit `PACKED_HINT_FORMAT=1`
+retains the previous 16/42 format for compatibility builds.
 
 At the host-facing boundary, this project explicitly assumes paired AXI write
 channels: AW and W are presented and accepted in the same clock cycle. The
@@ -111,8 +111,16 @@ The translation cache holds 524,288 4 KiB mappings (2 GiB coverage): four
 banks, 16,384 sets per bank, and eight 64-bit ways. VA `[13:12]` selects bank,
 VA `[27:14]` selects set, and VA `[47:28]` is the tag. A 32x8 hashed MSHR
 coalesces equal VPNs. A one-entry-per-cycle timing wheel produces the fixed
-128-cycle fill service. Cache rows are inferred M20K memories and are cleared
-by a timing-friendly sweep rather than reset flops.
+440-cycle translation service (1.1 us at the target 400 MHz), followed by one
+cycle to commit the RAM write. Cache rows use four generated 512x16K RAMs and
+are cleared by a row sweep rather than reset flops. Same-cycle timer release
+and allocation preserve the new entry. The 440-slot timer uses explicit wrap;
+its flush index covers slots above 255.
+
+Per-set round-robin pointers use 196,608 bits of MLAB storage across the four
+banks. Their local `no_rw_check` attribute is safe because same-set insertion
+collisions bypass the RAM read. Without it, Quartus 25.3 expanded the pointer
+arrays into registers; see `WPPP-ATC-RAM-013` for the synthesis comparison.
 
 The hint FIFO is 73 bits wide and the response-to-NCP FIFO is 588 bits wide.
 Both checked-in `.ip` descriptors now request depth 256, despite historical
@@ -125,13 +133,45 @@ The ownership table provides 1024 active ID slots backed by a 4096x64 RAM.
 Only the low 1024 entries are addressed. `csr_flush_lut` clears validity but
 does not need to erase RAM contents.
 
+## Comparison with the CMD-P Draft
+
+The supplied `hpca2027-paper305-revision.pdf` describes the interface on
+pp. 7–8 and the FPGA configuration on pp. 8 and 10. The selected scope here is
+a fixed-offset translation-cache emulator, with the following boundaries:
+
+| Draft feature | Current implementation and remaining difference |
+| --- | --- |
+| Eight 64-bit hints per line, 48-bit VA and 16-bit count; zero-address sentinel (pp. 7–8, Code 1) | Implemented. Maximum count is 65,535 lines, or 4 MiB minus 64 bytes. The draft's rounded 4 MiB statement needs an explicit encoding rule if zero is intended to mean 65,536. |
+| Two 64 KiB command regions with private 64-byte thread slots (p. 8) | WPPP snoops one globally configured 4 KiB page; no process association or per-source isolation. |
+| PASID-tagged ATC and ATS over CXL.io (p. 7) | One fixed-offset address space, `PA = VA - offset`; no PASID, ATS requester, or arbitrary page mappings. |
+| Four banks, 16K sets per bank, eight ways, 2 GiB reach (p. 8) | Exact geometry and VA bank/set selection. Tags omit PASID. Round-robin replacement and 256 MSHRs are implementation choices. |
+| Three-cycle hit and average 1.1 us ATS service (p. 8) | With engine ready, accepted lookup at edge N reaches engine acceptance at N+3. Miss service is fixed at 440 cycles plus one RAM commit cycle; it does not model ATS variability. The shared FSM is not four concurrent lookup lanes. |
+| Per-process drain and invalidation protecting writes/remapping (p. 7) | Global ATC flush cancels translation work and sweeps cache; already-issued engine work continues. No end-to-end drain acknowledgement or selective invalidation. |
+| Forward read responses as NCP writes (p. 8) | Existing finite response buffering can drop prefetches when full, without a dedicated counter; see `WPPP-NCP-OVERFLOW-012`. |
+| 400 MHz implementation and workload ATC hit rates (pp. 8, 10) | Frequency requires fresh timing evidence. Directed functional simulation does not establish workload hit rates or speedups. |
+
+The hit timing above is a static RTL boundary: the RAM response is available
+after N+1, the stage captures the translated fragment after N+2, and the engine
+accepts at N+3. Without stalls or fill conflicts, the shared FSM can accept
+successive hit-fragment lookups every four cycles within one hint, or every
+five cycles between separate single-page hints. These are structural bounds,
+not measured workload throughput; the draft does not specify four simultaneous
+lookups or a one-lookup-per-cycle requirement.
+
 ## Active Gaps
 
 - The production translation stage rejects an out-of-range PA fragment before
   engine admission. The standalone direct-engine range-head reproducer remains
   relevant to legacy/direct users of the engine interface.
-- The new translation path currently has compile/elaboration evidence but no
-  directed functional cache-mode regression; see `WPPP-TCACHE-008`.
+- Production-mode end-to-end and directed cache tests are maintained separately
+  from the legacy AXI tests; see `WPPP-TCACHE-008` and current regression JSON.
+- This remains a fixed-offset, single-address-space emulator. There is no
+  PASID, ATS requester, arbitrary mapping backend, or downstream drain.
+- A 65,535-line hint can occupy the single front end for 1,025 page lookups;
+  ingress pressure can cause counted drops. Bank count is not lookup width.
+- Downstream NCP response FIFO overflow causes additional, currently uncounted
+  prefetch losses. Maximum-count translation support does not guarantee that
+  every admitted line reaches the CPU.
 - The paired AW/W hint-write behavior is an explicit project integration
   assumption, not general AXI-channel support. The AXI integration simulation
   drives and checks that contract, but the RTL has no recovery if a future
@@ -156,7 +196,8 @@ HPPB remains deliberately inactive: its AXI requester ports use the production
 inactive stubs, and the testbench fails on any HPPB request activity. This
 boundary verifies the historical 14/50 direct-PA hint path through read/push
 completion without simulating CXL link/protocol behavior or an active migration
-engine. It does not verify the production 16/42 cache mode. See
+engine. The separate `wppp_atc_integration_tb` selects the production 48/16
+cache mode, and `wppp_atc_directed_tb` exercises the translation subsystem. See
 [`wppp_integration_sim/README.md`](wppp_integration_sim/README.md) for the
 topology, maintained tests, and extension points.
 
@@ -165,6 +206,10 @@ topology, maintained tests, and extension points.
 The simulation tiering, JSON evidence, fresh-report compile checks,
 documentation ownership, and best-effort notification behavior were adapted
 from `/research/yans3/r1bes_v243_remap`. Its remap-specific RTL tests,
-multi-repository Slurm launch/monitor/publish flow, bitstream publication, and
-incident history were intentionally not copied. This repository now has a
-local, single-project Quartus runner suited to `cxltyp2_ed`.
+multi-repository launch/publish flow and incident history were not copied.
+`tools/run_spr5.sh` allocates SPR5 through Slurm and invokes the existing
+single-project runners: four CPUs/16 GB with Quartus 26.1 FPGA Edition for
+simulation, 20 CPUs/60 GB with Quartus 25.3 for compilation. Compilation uses
+`sbatch` and immediately returns the job ID and evidence paths. The batch job
+sends start and terminal status pings; no polling agent remains attached.
+No board programming or bitstream publication is part of this workflow.

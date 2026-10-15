@@ -3,12 +3,14 @@ module wppp_translation_stage #(
     parameter int CACHE_BANKS = 4,
     parameter int CACHE_SETS = 16384,
     parameter int CACHE_WAYS = 8,
-    parameter int TRANSLATION_LATENCY = 128,
+    // At 400 MHz, 440 cycles emulate a 1.1 us translation service. The
+    // generated cache RAM commits the returned mapping one cycle later.
+    parameter int TRANSLATION_LATENCY = 440,
     parameter int HINT_FIFO_DEPTH = 32,
     parameter int MSHR_SETS = 32,
     parameter int MSHR_WAYS = 8,
     parameter int STATS_COUNT = 17,
-    parameter int MAX_HINT_CACHELINES = 128
+    parameter int MAX_HINT_CACHELINES = 65535
 ) (
     input  logic        clk,
     input  logic        rst_n,
@@ -56,7 +58,13 @@ module wppp_translation_stage #(
             localparam int MSHR_SET_W = $clog2(MSHR_SETS);
             localparam int MSHR_WAY_W = $clog2(MSHR_WAYS);
             localparam int MSHR_COUNT_W = $clog2(MSHR_SETS * MSHR_WAYS + 1);
-            localparam int TIMER_PTR_W = $clog2(TRANSLATION_LATENCY);
+            localparam int TIMER_PTR_W =
+                (TRANSLATION_LATENCY > 1) ? $clog2(TRANSLATION_LATENCY) : 1;
+            localparam int AUX_FLUSH_ENTRIES =
+                (TRANSLATION_LATENCY > MSHR_SETS * MSHR_WAYS) ?
+                    TRANSLATION_LATENCY : MSHR_SETS * MSHR_WAYS;
+            localparam int AUX_FLUSH_W =
+                (AUX_FLUSH_ENTRIES > 1) ? $clog2(AUX_FLUSH_ENTRIES) : 1;
 
             typedef enum logic [1:0] {
                 HINT_IDLE,
@@ -74,6 +82,7 @@ module wppp_translation_stage #(
             logic hint_fifo_sclr;
             logic hint_fifo_full_d;
             logic hint_format_invalid;
+            logic [64:0] hint_va_end;
             logic hint_push_req;
             logic hint_push;
             logic hint_pop;
@@ -118,6 +127,9 @@ module wppp_translation_stage #(
             logic [MSHR_WAY_W-1:0] mshr_free_way;
             logic [MSHR_COUNT_W-1:0] mshr_occupancy;
             logic [MSHR_COUNT_W-1:0] mshr_highwater;
+            logic pending_fill_valid;
+            logic [VPN_WIDTH-1:0] pending_fill_vpn;
+            logic pending_fill_match;
 
             logic timer_valid [TRANSLATION_LATENCY];
             logic [MSHR_SET_W-1:0] timer_set [TRANSLATION_LATENCY];
@@ -143,7 +155,7 @@ module wppp_translation_stage #(
             logic [64:0] configured_pa_end;
             logic pa_fragment_in_range;
 
-            logic [7:0] aux_flush_index;
+            logic [AUX_FLUSH_W-1:0] aux_flush_index;
 
             logic [63:0] hit_count;
             logic [63:0] miss_count;
@@ -180,9 +192,16 @@ module wppp_translation_stage #(
             assign hint_fifo_occupancy = hint_fifo_full ?
                 6'(HINT_FIFO_DEPTH) : {1'b0, hint_fifo_usedw};
             assign hint_fifo_sclr = !rst_n || cache_flush_busy || flush_req_i;
+            assign hint_va_end = {1'b0, hint_address_i} +
+                ({49'b0, hint_count_i} << 6);
             assign hint_format_invalid = hint_invalid_i ||
                 (hint_valid_i &&
-                 (hint_count_i > 16'(MAX_HINT_CACHELINES)));
+                 ((hint_address_i == 0) ||
+                  (hint_address_i[63:48] != 0) ||
+                  (hint_address_i[5:0] != 0) ||
+                  (hint_count_i == 0) ||
+                  (hint_count_i > 16'(MAX_HINT_CACHELINES)) ||
+                  (hint_va_end > (65'd1 << 48))));
             assign hint_push_req = hint_valid_i && (hint_count_i != 0);
             assign hint_pop = (hint_state == HINT_IDLE) &&
                 !hint_fifo_empty && !cache_flush_busy && !flush_req_i;
@@ -217,6 +236,16 @@ module wppp_translation_stage #(
             assign emit_engine_ready = current_sel ?
                 engine1_ready_i : engine0_ready_i;
 
+            // This interface is an enqueue strobe, sampled by the selected
+            // engine on this same edge. Registering the strobe from last
+            // cycle's READY can lose a fragment when software disables the
+            // engine before its FIFO actually samples the enqueue.
+            assign hint_valid_o = (hint_state == HINT_EMIT) &&
+                emit_engine_ready && rst_n && !cache_flush_busy && !flush_req_i;
+            assign hint_sel_o = current_sel;
+            assign hint_address_o = emit_address;
+            assign hint_count_o = emit_count;
+
             assign cache_lookup_valid = hint_state == HINT_LOOKUP_REQ;
             assign miss_event = (hint_state == HINT_LOOKUP_WAIT) &&
                 cache_rsp_valid && !cache_rsp_hit;
@@ -240,6 +269,13 @@ module wppp_translation_stage #(
 
             assign mshr_match = |mshr_match_vec;
             assign mshr_free = |mshr_free_vec;
+            // The cache accepts a fill one cycle before committing its RAM
+            // write. A lookup already in flight can still return the old row
+            // during that interval, after the MSHR was released. Coalesce that
+            // response with the pending fill rather than insert a duplicate
+            // entry into another way of the same set.
+            assign pending_fill_match = pending_fill_valid &&
+                (pending_fill_vpn == fragment_vpn);
             assign timer_due_valid = timer_valid[timer_ptr] &&
                 !cache_flush_busy;
             assign cache_insert_valid = timer_due_valid;
@@ -252,22 +288,23 @@ module wppp_translation_stage #(
             assign timer_slot_available =
                 !timer_valid[timer_ptr] || mshr_release_event;
             assign coalesce_event = miss_event &&
-                translation_subtract_valid && mshr_match;
+                translation_subtract_valid && (mshr_match || pending_fill_match);
             assign mshr_allocate_event = miss_event &&
-                translation_subtract_valid && !mshr_match &&
+                translation_subtract_valid && !mshr_match && !pending_fill_match &&
                 mshr_free && timer_slot_available;
             assign mshr_drop_event =
                 miss_event && translation_subtract_valid &&
-                !mshr_match && !mshr_free;
+                !mshr_match && !pending_fill_match && !mshr_free;
             // The wheel has one slot per service cycle.  A collision means
             // finite timer capacity was exhausted; the miss is counted and
             // discarded without allocating an unreachable MSHR entry.
             assign timer_drop_event = miss_event &&
-                translation_subtract_valid && !mshr_match &&
+                translation_subtract_valid && !mshr_match && !pending_fill_match &&
                 mshr_free && !timer_slot_available;
 
             assign translation_subtract_valid =
                 (translation_offset_i[63:52] == 0) &&
+                (translation_offset_i[11:0] == 0) &&
                 ({4'b0, fragment_vpn, 12'b0} >=
                  translation_offset_i[51:0]);
             assign translated_page_base =
@@ -351,10 +388,6 @@ module wppp_translation_stage #(
                     current_count <= '0;
                     emit_address <= '0;
                     emit_count <= '0;
-                    hint_valid_o <= 1'b0;
-                    hint_sel_o <= 1'b0;
-                    hint_address_o <= '0;
-                    hint_count_o <= '0;
 
                     timer_ptr <= '0;
                     timer_full_d <= 1'b0;
@@ -362,6 +395,8 @@ module wppp_translation_stage #(
                     flush_complete <= 1'b0;
                     mshr_occupancy <= '0;
                     mshr_highwater <= '0;
+                    pending_fill_valid <= 1'b0;
+                    pending_fill_vpn <= '0;
 
                     hit_count <= '0;
                     miss_count <= '0;
@@ -389,8 +424,6 @@ module wppp_translation_stage #(
                         timer_valid[slot] <= 1'b0;
                     end
                 end else begin
-                    hint_valid_o <= 1'b0;
-
                     if (flush_req_i) begin
                         flush_complete <= 1'b0;
                     end else if (cache_flush_done) begin
@@ -406,6 +439,7 @@ module wppp_translation_stage #(
                         hint_fifo_full_d <= 1'b0;
                         timer_full_d <= 1'b0;
                         timer_ptr <= '0;
+                        pending_fill_valid <= 1'b0;
 
                         if (flush_req_i && !cache_flush_busy) begin
                             flush_hint_drop_count <= flush_hint_drop_count +
@@ -417,16 +451,21 @@ module wppp_translation_stage #(
                                 mshr_flush_cancel_count + 64'(mshr_occupancy);
                             mshr_occupancy <= '0;
                             aux_flush_index <= '0;
-                        end else begin
+                        end else if (aux_flush_index <
+                                     AUX_FLUSH_W'(AUX_FLUSH_ENTRIES - 1)) begin
                             aux_flush_index <= aux_flush_index + 1'b1;
                         end
 
                         // The cache sweep is much longer than these auxiliary
                         // structures.  Clearing one entry per cycle avoids a
                         // high-fanout single-cycle CSR flush path.
-                        mshr_valid[aux_flush_index[7:3]]
-                                  [aux_flush_index[2:0]] <= 1'b0;
-                        timer_valid[aux_flush_index[TIMER_PTR_W-1:0]] <= 1'b0;
+                        if (int'(aux_flush_index) < MSHR_SETS * MSHR_WAYS) begin
+                            mshr_valid[aux_flush_index[7:3]]
+                                      [aux_flush_index[2:0]] <= 1'b0;
+                        end
+                        if (int'(aux_flush_index) < TRANSLATION_LATENCY) begin
+                            timer_valid[TIMER_PTR_W'(aux_flush_index)] <= 1'b0;
+                        end
 
                         if (hint_push_req && !hint_format_invalid &&
                             !(flush_req_i && !cache_flush_busy)) begin
@@ -434,6 +473,10 @@ module wppp_translation_stage #(
                         end
                     end else begin
                         aux_flush_index <= '0;
+                        pending_fill_valid <= mshr_release_event;
+                        if (mshr_release_event) begin
+                            pending_fill_vpn <= cache_insert_vpn;
+                        end
                         hint_fifo_full_d <= hint_fifo_full;
                         timer_full_d <= timer_valid[timer_ptr] &&
                             !mshr_release_event;
@@ -512,11 +555,7 @@ module wppp_translation_stage #(
                         // A cache hit becomes owned pre-WPPP work.  Hold it
                         // until the selected engine FIFO advertises capacity;
                         // after this handshake the engine owns the fragment.
-                        if ((hint_state == HINT_EMIT) && emit_engine_ready) begin
-                            hint_valid_o <= 1'b1;
-                            hint_sel_o <= current_sel;
-                            hint_address_o <= emit_address;
-                            hint_count_o <= emit_count;
+                        if (hint_valid_o) begin
                             current_va <= fragment_next_va;
                             current_count <= fragment_remaining;
                             hint_state <= (fragment_remaining == 0) ?
@@ -538,7 +577,12 @@ module wppp_translation_stage #(
                         if (mshr_release_event) begin
                             mshr_valid[timer_set[timer_ptr]]
                                       [timer_way[timer_ptr]] <= 1'b0;
-                            timer_valid[timer_ptr] <= 1'b0;
+                            // Allocation may reuse the slot being serviced on
+                            // this edge. Keep its new timer reachable instead
+                            // of clearing it after the allocation above.
+                            if (!mshr_allocate_event) begin
+                                timer_valid[timer_ptr] <= 1'b0;
+                            end
                         end
 
                         case ({mshr_allocate_event, mshr_release_event})
@@ -551,7 +595,11 @@ module wppp_translation_stage #(
                             mshr_highwater <= mshr_occupancy + 1'b1;
                         end
 
-                        timer_ptr <= timer_ptr + 1'b1;
+                        if (timer_ptr == TIMER_PTR_W'(TRANSLATION_LATENCY - 1)) begin
+                            timer_ptr <= '0;
+                        end else begin
+                            timer_ptr <= timer_ptr + 1'b1;
+                        end
                         if (cache_insert_commit) begin
                             insertion_count <= insertion_count + 1'b1;
                         end
@@ -564,8 +612,13 @@ module wppp_translation_stage #(
                 if (HINT_FIFO_DEPTH != 32) begin
                     $fatal(1, "WPPP generated hint FIFO depth is fixed at 32");
                 end
-                if ((1 << TIMER_PTR_W) != TRANSLATION_LATENCY) begin
-                    $fatal(1, "WPPP TRANSLATION_LATENCY must be a power of two");
+                if ((TRANSLATION_LATENCY < 1) ||
+                    (TRANSLATION_LATENCY > CACHE_SETS)) begin
+                    $fatal(1,
+                        "WPPP translation delay must fit in the cache flush sweep");
+                end
+                if ((MAX_HINT_CACHELINES < 1) || (MAX_HINT_CACHELINES > 65535)) begin
+                    $fatal(1, "WPPP hint count limit must fit in 16 bits");
                 end
                 if ((MSHR_SETS != 32) || (MSHR_WAYS != 8)) begin
                     $fatal(1, "First-version WPPP MSHR geometry is 32x8");

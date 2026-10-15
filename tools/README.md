@@ -3,6 +3,42 @@
 These tools provide deterministic run classification and best-effort user
 notifications. They use only the Python standard library.
 
+## SPR5 Slurm Entry Point
+
+```bash
+tools/run_spr5.sh simulation sim-validate
+tools/run_spr5.sh simulation sim-atc-directed
+tools/run_spr5.sh compile quartus-quick
+tools/run_spr5.sh compile quartus-full MIN_WNS=0
+```
+
+The wrapper uses partition `def` on `janux-spr5.csl.illinois.edu`. Simulation
+uses `srun` with four CPUs/16 GB (overridable with `WPPP_SIM_CPUS` and
+`WPPP_SIM_MEMORY`) and silent Quartus 26.1/Questa execution. Compilation uses
+`sbatch` with 20 CPUs/60 GB and Quartus 25.3, returns job/log/result paths
+immediately, and delegates notifications to `spr5_compile_job.sh`. The batch
+job sends mid-priority start/success pings or high-priority compile/timing
+failure pings, using the gated JSON result and actual WNS. Notification failure
+does not alter the compile result. No polling agent is needed.
+
+The wrapper writes a unique `logs/spr5_compile_<UTC>_<pid>/` directory with
+`manifest.json`, `submission.json`, Slurm stdout/stderr, and terminal
+`job_result.json`. Detailed Quartus results are in its `full/` or `quick/`
+subdirectory unless explicitly overridden. The full compile defaults to a
+zero-slack gate. Read-only preflight runs directly with `make quartus-preflight`;
+it does not need a batch allocation.
+
+Simulation inside an existing Slurm allocation requires SPR5 and enough CPUs.
+All arguments are passed as individual make arguments, without shell
+evaluation. `sim-validate` runs the
+maintained suites sequentially; each suite may run cases in parallel.
+
+`questa.sh` selects the licensed `questa_fe/bin/vsim` beside the loaded
+Quartus installation. The module currently puts `questa_fse` first on PATH,
+which fails license checkout on SPR5. `QUESTA=...` remains available as a
+Make override. Simulation Tcl preoptimizes tops serially so parallel workers
+do not write competing optimized snapshots into the shared library.
+
 ## Simulation Regression Runner
 
 `wppp_sim/tools/run_regression.py` is shared by the standalone and AXI-level

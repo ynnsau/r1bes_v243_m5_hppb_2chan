@@ -5,6 +5,39 @@ simulation, Quartus compilation, evidence, documentation, and user pings.
 Specific run outcomes belong in the relevant simulation README or `CHANGE.md`,
 not here.
 
+## SPR5 Execution
+
+Use `tools/run_spr5.sh simulation <make-targets>` for simulations and
+`tools/run_spr5.sh compile <make-targets>` for compilation. This reserves SPR5
+resources through Slurm (`def`, four CPUs/16 GB for simulation, 20 CPUs/60 GB
+for compilation) and loads the matching tool module. Simulation uses `srun`
+with notifications disabled. Compilation submits `sbatch`, prints the job and
+artifact paths, and returns immediately. The batch wrapper owns start,
+completion, timing-failure, and tool-failure pings through the configured
+transport. `tools/questa.sh` selects the working full FPGA Edition
+simulator; the module's default Starter Edition fails license checkout.
+The direct make/module commands below are also usable inside an appropriately
+sized existing Slurm allocation.
+
+`tools/run_spr5.sh simulation sim-validate` is the complete regression gate:
+standalone full, expected-fail classification, legacy integration full/stress,
+production ATC integration, directed ATC tests, and workflow-tool tests.
+Suites compile serially; cases within a suite can run in parallel against
+preoptimized simulation snapshots. No board programming or publication is
+part of the requested simulation/compilation workflow.
+
+For future work, finish the required simulation gate, submit compilation, and
+hand control back immediately. Do not keep an agent or polling loop alive to
+wait for compilation. This follows the notification ownership model in
+`/research/yans3/r1bes_v243_remap/WORKFLOW_LOCAL_SPR5.md`, while retaining this
+task's Slurm simulation requirement and compilation-only scope. It does not
+add commit/push, PFG conversion, bitstream publication, or board operation.
+When the user later requests status, inspect the recorded job and result
+read-only. Keep the compile worktree unchanged while its job is queued or
+running; use another worktree for further edits. The already-running
+interactive build can use a one-time dependent
+Slurm finalizer to deliver its completion ping.
+
 ## 1. Core Rules
 
 1. Inspect `git status --short` before touching source. Preserve unrelated user
@@ -128,7 +161,7 @@ Quartus project work remains on version 25.3:
 module purge
 module load quartus/25.3
 make quartus-preflight
-make quartus-quick
+tools/run_spr5.sh compile quartus-quick
 ```
 
 `quartus-preflight` prints both compile plans and then checks every QSF IP/QIP
@@ -140,10 +173,10 @@ make quartus-ip-check
 make quartus-ip-plan
 ```
 
-The current baseline needs synthesis regeneration for 27 descriptors. The plan
-is intentionally read-only: generation can populate or update large IP trees,
-so review its scoped `qsys-generate` command and preserve local collateral
-before executing it from `hardware_test_design`.
+The inventory determines which descriptors need regeneration in the current
+checkout. The plan is intentionally read-only: generation can populate or
+update large IP trees, so review its scoped `qsys-generate` command and preserve
+local collateral before executing it from `hardware_test_design`.
 
 The quick runner executes:
 
@@ -161,22 +194,17 @@ A pass requires:
 Quick elaboration checks integration and elaboration. It does not establish
 fit, timing, assembly, or bitstream readiness.
 
-The 2026-08-18 migration validation reached this gate and classified
-`compile_fail`: seven generated QIPs and 36 QIP-referenced synthesis files were
-missing, and the QSF also failed to resolve the AFU-banking
-`cxl_type2_defines.svh.iv`/`mc_axi_if_pkg` context. These are baseline project
-collateral/file-list prerequisites, not WPPP simulation failures. Do not claim
-a quick-elaboration pass until both classes are resolved and a fresh report is
-classified `pass`.
+Missing generated files and unresolved include/package context are project
+prerequisites, not WPPP simulation failures. Do not claim quick elaboration
+until a fresh report is classified `pass`. Historical failures and subsequent
+recovery evidence belong in `CHANGE.md` and `BUG.md`.
 
 ## 6. Full Compile and Timing Gate
 
 Run the full flow when the work requires implementation/timing evidence:
 
 ```bash
-module purge
-module load quartus/25.3
-make quartus-full
+tools/run_spr5.sh compile quartus-full MIN_WNS=0
 ```
 
 The runner executes `quartus_sh --flow compile cxltyp2_ed -c cxltyp2_ed` and
@@ -187,16 +215,21 @@ is:
 coreclkout_hip setup WNS >= -0.900 ns
 ```
 
-Override it only for an explicitly scoped experiment:
+The fixed-offset emulator targets 400 MHz, so its validation uses a strict
+zero-slack threshold:
 
 ```bash
-make quartus-full MIN_WNS=-0.800
+tools/run_spr5.sh compile quartus-full MIN_WNS=0
 ```
 
 A full pass requires a successful flow report, no Quartus error marker, a
 parseable `coreclkout_hip` setup result, and WNS at or above the selected gate.
 A clean Quartus exit with worse WNS is `timing_fail`, not pass. The runner also
 records the matching TNS for context.
+
+Passing the inherited negative-slack allowance does not establish 400 MHz
+timing closure. Check the other setup/hold summaries as well before claiming
+the complete FPGA design meets timing.
 
 `result.json` captures the command, source state before and after, tool version,
 report paths, flow status, timing, and reasons. Review any new tracked changes

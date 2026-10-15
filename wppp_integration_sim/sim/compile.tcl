@@ -26,3 +26,18 @@ if {[catch {vlog -sv -work work +incdir+rtl +incdir+tb {*}$sources} message]} {
     puts stderr $message
     quit -code 2 -f
 }
+
+# Avoid concurrent automatic vopt writes to the shared work library.
+set simulation_tops {wppp_integration_tb wppp_atc_integration_tb}
+if {[file exists tb/wppp_atc_directed_tb.sv]} {
+    lappend simulation_tops wppp_atc_directed_tb
+}
+foreach top $simulation_tops {
+    if {[catch {
+        vopt -noincr -L altera_mf_ver -L altera_lnsim_ver \
+            work.$top -o ${top}_batch_opt
+    } message]} {
+        puts stderr $message
+        quit -code 2 -f
+    }
+}

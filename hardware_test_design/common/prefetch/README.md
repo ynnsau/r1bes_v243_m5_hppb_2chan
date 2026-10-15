@@ -7,7 +7,7 @@ v2 WPPP read/push pipeline.
 ## Active Hierarchy
 
 ```text
-wppp_hint_snoop                 (16/42 hint decode and one-line ingress buffer)
+wppp_hint_snoop                 (48/16 CMD-P hint decode and one-line ingress buffer)
 wppp_translation_stage         (FIFO, page splitter, MSHR, delay, PA guard)
   +-- fifo_81b_32d             (81-bit decoded-hint FIFO, depth 32)
   +-- wppp_translation_cache   (4 banks x 16K sets x 8 ways)
@@ -39,12 +39,12 @@ migration state has no connection to WPPP hint lookup or cache insertion.
 - `wppp_hint_snoop.sv`: AFU integration block extracted from `afu_top.sv`.
   A write in the configured 4 KiB hint page captures one 512-bit line and
   emits its eight packed 64-bit slots on consecutive cycles. Its production
-  decoder implements the 16/42 format below. The buffer is one line deep; a
+  decoder implements the 48/16 format below. The buffer is one line deep; a
   matching host write while occupied is dropped and counted.
 - `wppp_translation_stage.sv`: queues decoded records in the generated
   registered show-ahead `fifo_81b_32d`, splits them at 4 KiB boundaries, looks
-  up each VPN, models miss service with a 32-set/8-way MSHR and 128-cycle
-  timing wheel, applies the translated-PA range guard, and holds each accepted
+  up each VPN, models miss service with a 32-set/8-way MSHR and 440-cycle
+  translation-service timer, applies the translated-PA range guard, and holds each accepted
   fragment until its selected engine FIFO is ready.
 - `wppp_translation_cache*.sv`: implement the banked 2 GiB-coverage cache.
   Each bank uses one generated 512-bit by 16,384-entry RAM, with eight 64-bit
@@ -89,7 +89,7 @@ migration state has no connection to WPPP hint lookup or cache insertion.
   clock cycle. `wppp_hint_snoop` relies on that project contract: it qualifies
   on AWVALID and samples WDATA in that cycle; it does not independently pair
   AXI address and data channels.
-- Production hint slots use the 16/42 format below. The explicit simulation
+- Production hint slots use the 48/16 format below. The explicit simulation
   compatibility mode alone retains 50-bit direct addresses and 14-bit counts.
 - The translated PA guard uses
   `[cxl_start_pa, cxl_start_pa + csr_addr_ub)` and checks the complete page
@@ -106,21 +106,25 @@ migration state has no connection to WPPP hint lookup or cache insertion.
 The production 64-bit software hint record is:
 
 ```text
-63          58 57                    42 41                       0
-+--------------+------------------------+--------------------------+
-| reserved = 0 | cacheline count [15:0] | virtual address VA[47:6] |
-+--------------+------------------------+--------------------------+
+63                                               16 15            0
++--------------------------------------------------+---------------+
+| virtual byte address VA[47:0]                    | count[15:0]   |
++--------------------------------------------------+---------------+
 ```
 
-- The address is a 64-byte-aligned, 48-bit userspace VA; hardware reconstructs
-  it as `{hint[41:0], 6'b0}`. The upper six record bits are reserved and must be
-  zero.
-- A zero count marks an unused hint slot. Although the field is 16 bits, the
-  first-version software contract limits a nonzero count to 128 cachelines.
-- Translation uses 4 KiB pages and preserves VA `[11:0]`. A 128-cacheline hint
-  can cover at most three pages, including a hint starting at the final
-  cacheline of a page; each page fragment therefore receives a separate cache
-  lookup.
+- The address is a 64-byte-aligned, nonzero, unsigned 48-bit VA. Software packs
+  a word as `(va << 16) | count`; no C bitfield layout assumption is required.
+- Address zero marks an unused slot. A nonzero address with zero count or
+  misalignment is invalid. Counts 1 through 65,535 are supported, for a maximum
+  of 4 MiB minus 64 bytes. Zero does not encode 65,536 cachelines.
+- Translation uses 4 KiB pages and preserves VA `[11:0]`. Each page fragment
+  receives a separate lookup. A maximum-sized hint can touch 1,025 pages when
+  unaligned to a page; all its fragments are processed before the next hint.
+  Hints whose exclusive end exceeds 2^48 are rejected before lookup.
+- `PACKED_HINT_FORMAT=1` explicitly selects the old
+  `{reserved[5:0], count[15:0], VA[47:6]}` format with zero count unused.
+  `LEGACY_HINT_FORMAT=1` retains the older direct-PA regression format. Neither
+  compatibility mode is selected in the production top.
 - Push eligibility is checked only after translation. The range supplied by
   software is a PA range, and each translated page fragment is accepted only
   when its entire cacheline interval lies in that range. A rejected fragment
@@ -138,19 +142,31 @@ The production 64-bit software hint record is:
 - VA `[13:12]` selects the bank, VA `[27:14]` selects the set, and VA `[47:28]`
   is the 20-bit tag. Entries contain a 40-bit PPN for 52-bit PA reconstruction.
   Replacement is round-robin independently for every bank/set.
+- Replacement-pointer RAM uses local `no_rw_check`: a same-set insertion
+  bypasses the colliding RAM read with the updated pointer, and flush disables
+  insertion reads. This permits MLAB inference without changing replacement
+  ordering.
 - The cache RAM registers both read address and output. Lookup tag and valid
   travel through a matching two-edge pipeline; the translation stage remains
   in `HINT_LOOKUP_WAIT` until that aligned response arrives.
 - Every absent lookup increments the miss counter. The first miss for a VPN
-  allocates one of 256 MSHR entries and one 128-cycle timer-wheel slot. Further
+  allocates one of 256 MSHR entries and one translation timer slot. Further
   misses matching that in-flight VPN increment the coalesced counter. Every
   miss fragment is discarded; no requester is replayed.
 - When the timer expires, exactly one mapping is inserted and the MSHR entry is
   released. A full hashed MSHR set and a timer-wheel slot collision are distinct
   capacity drops with distinct counters.
+- The production service delay is 440 fast-clock cycles (1.1 microseconds at
+  the target 400 MHz), measured from miss allocation to cache insertion
+  acceptance. The RAM write commits one cycle later. The timer supports
+  non-power-of-two lengths and preserves a new allocation when the old slot
+  is released in the same cycle. Flush clears every timer slot.
+- The accepted fill's VPN remains a coalescing candidate through RAM commit,
+  covering lookups that read the old row before the insertion became visible.
+  This prevents duplicate admission after its MSHR was released.
 - `PA = VA - csr_wppp_translation_offset`. The offset must fit in 52 bits and
-  be page aligned by software. Subtraction underflow is rejected and counted;
-  no wrapped mapping is inserted.
+  be page aligned. Misalignment, excessive width, and subtraction underflow
+  are rejected and counted; no wrapped mapping is inserted.
 - CSR flush drops queued or active pre-WPPP records, cancels MSHRs/timers, and
   sweeps 16,384 cache rows. Fragments already handed to an engine FIFO proceed.
   All statistics survive this flush and clear only at power-on reset.
@@ -176,13 +192,28 @@ programming sequence.
 | 92–94 | Hint-line, engine-0 FIFO, and engine-1 FIFO full episodes |
 | 95 | Reserved |
 
-The first version processes all page fragments of one hint to completion. A
+The emulator processes all page fragments of one hint to completion. A
 future option is page-boundary time slicing: after completing one page
 fragment, save the remaining VA, count, and engine selector as a continuation,
 place it behind already queued hints, and later resume it. This bounds
 head-of-line blocking for larger hints while preserving page-local lookup and
-range checks. It is intentionally deferred because the initial 128-cacheline
-limit already bounds one hint to three page lookups.
+range checks. It is deferred; large hints can occupy the front end long enough
+to fill the ingress queue. Ingress drops remain observable through the existing
+CSRs.
+
+Prefetch delivery is best-effort. Downstream reads do not reserve space in the
+256-entry NCP response FIFO, and responses arriving while it is full are
+discarded without a dedicated counter. A 512-line warm hint with NCP AW/W
+stalled reproduced 256 drops and 256 correct writes after release. Maximum
+hint-count support establishes translation and fragmentation, not lossless
+end-to-end delivery. See `WPPP-NCP-OVERFLOW-012` in `BUG.md`.
+
+This is a single-address-space, fixed-offset emulator. It has no PASID, ATS
+requester, arbitrary page-mapping backend, or downstream completion drain.
+Software must use stable, read-only, uniformly offset mappings while any push
+is outstanding. A cache flush alone does not make remapping or writes safe.
+The configured hint region remains one 4 KiB page. Cache banks share one
+active-fragment FSM; four banks do not imply four concurrent lookup lanes.
 
 ## Regression Compatibility and Coverage Gap
 
@@ -192,15 +223,16 @@ The maintained `wppp_integration_sim` cases deliberately instantiate
 dual-engine WPPP, arbitration, backpressure, response ordering, and inactive
 HPPB behavior using the historical direct-PA records. They do not demonstrate
 translation-cache correctness. The separate `sim-integration-atc` target uses
-the production hint format and translated path. Its first directed case proves
+the production hint format and translated path. Its end-to-end case checks
 POR sweep completion, decoded-FIFO transport, an intentional cold miss,
-128-cycle fill, a later RAM hit, translated-PA device reads, and CPU-side push
+delayed fill, a later RAM hit, translated-PA device reads, and CPU-side push
 writes.
 
-Additional directed cache-mode cases are still required for same-VPN
-coalescing, all MSHR/timer capacity drops, one/two/three-page splitting,
-PA-range rejection after both hit and fill, per-set RR
-replacement, POR readiness, CSR flush cancellation, and coherent CSR snapshots.
+`sim-atc-directed` covers timer reuse, coalescing/MSHR pressure, page splitting,
+PA/offset rejection, RR replacement, flush cancellation, ingress pressure,
+the hint ABI, maximum counts, and statistics CDC. See the integration README
+and current JSON results for the distinction between defined tests and passing
+evidence. These tests do not establish CXL protocol correctness or FPGA timing.
 
 ## Legacy Source
 

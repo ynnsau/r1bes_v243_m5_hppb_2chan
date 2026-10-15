@@ -19,6 +19,19 @@ SPEC.loader.exec_module(send_workflow_ping)
 
 
 class NotificationTests(unittest.TestCase):
+    def test_mobile_result_survives_long_worktree_status(self) -> None:
+        args = send_workflow_ping.parse_args([
+            "--event", "timing-error", "--status", "WNS=-0.125 ns",
+            "--body", "Slurm 123 missed the zero-slack gate.",
+        ])
+        with mock.patch.dict(os.environ, {
+            "PUSHOVER_APP_TOKEN": "test-token", "PUSHOVER_USER_KEY": "test-user",
+        }), mock.patch.object(send_workflow_ping, "git_status_summary", return_value="M source.sv\n" * 300):
+            payload = send_workflow_ping.pushover_payload(args, send_workflow_ping.build_message(args))
+        self.assertIn("WNS=-0.125 ns", payload["message"])
+        self.assertIn("Slurm 123 missed", payload["message"])
+        self.assertLessEqual(len(payload["message"]), 1024)
+
     def test_pushover_dry_run_redacts_credentials(self) -> None:
         output = io.StringIO()
         with mock.patch.dict(

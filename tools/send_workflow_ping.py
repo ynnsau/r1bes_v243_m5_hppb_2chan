@@ -142,7 +142,8 @@ def workflow_summary(args: argparse.Namespace) -> str:
 
 
 def read_body(args: argparse.Namespace) -> str:
-    chunks = [git_status_summary()]
+    # Put the result first: mobile transports truncate long dirty-tree context.
+    chunks: list[str] = []
     summary = workflow_summary(args)
     if summary:
         chunks.extend(["", "Workflow event:", summary])
@@ -155,6 +156,7 @@ def read_body(args: argparse.Namespace) -> str:
         extra = sys.stdin.read()
     if extra.strip():
         chunks.extend(["", "Workflow update:", extra.rstrip()])
+    chunks.extend(["", git_status_summary()])
     return "\n".join(chunks).rstrip() + "\n"
 
 

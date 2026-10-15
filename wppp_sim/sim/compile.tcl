@@ -26,3 +26,9 @@ if {[catch {vlog -sv -work work +incdir+rtl +incdir+tb {*}$sources} message]} {
     puts stderr $message
     quit -code 2 -f
 }
+
+# Build once before parallel workers start; workers only read this snapshot.
+if {[catch {vopt -noincr work.wppp_tb -o wppp_tb_batch_opt} message]} {
+    puts stderr $message
+    quit -code 2 -f
+}

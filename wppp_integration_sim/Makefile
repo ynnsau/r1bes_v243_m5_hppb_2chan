@@ -1,7 +1,7 @@
 BUILD_DIR ?= build
 SIM_DIR := sim
 TOP_LEVEL ?= wppp_integration_tb
-QUESTA ?= vsim
+QUESTA ?= ../tools/questa.sh
 SIM_COMPILE ?= 1
 SIM_PLUSARGS ?=
 SIM_RUN_NAME ?= manual
@@ -18,6 +18,7 @@ FOCUSED_LOG_DIR ?= logs/focused_$(RUN_STAMP)
 FULL_LOG_DIR ?= logs/full_$(RUN_STAMP)
 STRESS_LOG_DIR ?= logs/stress_$(RUN_STAMP)
 ATC_LOG_DIR ?= logs/atc_$(RUN_STAMP)
+ATC_DIRECTED_LOG_DIR ?= logs/atc_directed_$(RUN_STAMP)
 SIM_DURATION_HISTORY ?= logs/.duration_history.json
 SIM_COMPRESS_PASS_LOGS ?= 1
 SIM_RERUN_FAILURES ?= 1
@@ -45,9 +46,23 @@ STRESS_TESTS := \
 ATC_TESTS := \
 	RUN_INT_ATC_COLD_HIT
 
+ATC_DIRECTED_TESTS := \
+	RUN_ATC_TIMER_REUSE \
+	RUN_ATC_READY_RACE \
+	RUN_ATC_FILL_PHASES \
+	RUN_ATC_PAGES \
+	RUN_ATC_MSHR \
+	RUN_ATC_REPLACEMENT \
+	RUN_ATC_RANGE \
+	RUN_ATC_FLUSH \
+	RUN_ATC_PRESSURE \
+	RUN_ATC_STATS_CDC \
+	RUN_ATC_HINT_ABI \
+	RUN_ATC_MAX_HINT
+
 SIM_COMPILE_DO = $(if $(filter 1,$(SIM_COMPILE)),source $(SIM_DIR)/compile.tcl;,)
 
-.PHONY: all compile sim sim-fast sim-atc sim-smoke sim-focused sim-full sim-stress list-sim-tiers clean help
+.PHONY: all compile sim sim-fast sim-atc sim-atc-directed sim-smoke sim-focused sim-full sim-stress list-sim-tiers clean help
 
 all: sim-smoke
 
@@ -75,6 +90,21 @@ sim-atc: compile
 		--notify $(WORKFLOW_NOTIFY) \
 		--notify-tool $(WORKFLOW_NOTIFY_CMD) \
 		$(ATC_TESTS)
+
+sim-atc-directed: compile
+	@$(REGRESSION_RUNNER) \
+		--suite-name wppp-atc-directed \
+		--profile full \
+		--jobs $(JOBS) \
+		--log-dir $(ATC_DIRECTED_LOG_DIR) \
+		--history-file $(SIM_DURATION_HISTORY) \
+		--make-command "make TOP_LEVEL=wppp_atc_directed_tb" \
+		--compress-pass-logs $(SIM_COMPRESS_PASS_LOGS) \
+		--rerun-failures $(SIM_RERUN_FAILURES) \
+		--failure-wlf $(SIM_FAILURE_WLF) \
+		--notify $(WORKFLOW_NOTIFY) \
+		--notify-tool $(WORKFLOW_NOTIFY_CMD) \
+		$(ATC_DIRECTED_TESTS)
 
 sim-smoke: compile
 	@$(REGRESSION_RUNNER) \
@@ -134,6 +164,7 @@ sim-stress: compile
 
 list-sim-tiers:
 	@echo "sim-atc     : production-format cold miss, delayed fill, and BRAM hit"
+	@echo "sim-atc-directed : translation, pressure, replacement, flush, ABI and CDC"
 	@echo "sim-smoke   : host pass-through and one end-to-end hint"
 	@echo "sim-focused : smoke plus eight-hint dual-engine and concurrent host traffic"
 	@echo "sim-full    : focused plus explicit inactive-HPPB isolation check"

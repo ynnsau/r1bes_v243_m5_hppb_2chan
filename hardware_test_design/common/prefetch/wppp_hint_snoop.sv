@@ -1,9 +1,12 @@
 module wppp_hint_snoop #(
-    // The production format is {6'b0, count[15:0], VA[47:6]}.
+    // The CMD-P production format is {VA[47:0], count[15:0]}.
+    // PACKED_HINT_FORMAT retains the earlier {6'b0, count[15:0], VA[47:6]}
+    // experiment for explicit compatibility builds.
     // Legacy mode exists only for the pre-translation integration regression,
     // whose stimulus is {count[13:0], direct_PA[49:0]}.
     parameter bit LEGACY_HINT_FORMAT = 1'b0,
-    parameter int MAX_HINT_CACHELINES = 128
+    parameter int MAX_HINT_CACHELINES = 65535,
+    parameter bit PACKED_HINT_FORMAT = 1'b0
 ) (
     input  logic         clk,
     input  logic         rst_n,
@@ -28,6 +31,8 @@ module wppp_hint_snoop #(
     logic                       wppp_sel;
     logic [63:0]                active_hint_word;
     logic [15:0]                active_hint_count;
+    logic [63:0]                active_hint_address;
+    logic                       active_hint_unused;
     logic                       hint_page_write;
 
     // Project integration contract: the host presents and handshakes AW and W
@@ -38,7 +43,14 @@ module wppp_hint_snoop #(
     assign active_hint_word =
         hint_mech_data[(hint_mech_data_ptr * 64) +: 64];
     assign active_hint_count = LEGACY_HINT_FORMAT ?
-        {2'b0, active_hint_word[63:50]} : active_hint_word[57:42];
+        {2'b0, active_hint_word[63:50]} :
+        (PACKED_HINT_FORMAT ? active_hint_word[57:42] : active_hint_word[15:0]);
+    assign active_hint_address = LEGACY_HINT_FORMAT ?
+        {14'b0, active_hint_word[49:0]} :
+        (PACKED_HINT_FORMAT ? {16'b0, active_hint_word[41:0], 6'b0} :
+                             {16'b0, active_hint_word[63:16]});
+    assign active_hint_unused = PACKED_HINT_FORMAT ?
+        (active_hint_count == 0) : (active_hint_address == 0);
     assign hint_page_write = host_awvalid &&
         (hint_mech_addr[51:12] == host_awaddr[51:12]);
 
@@ -89,18 +101,30 @@ module wppp_hint_snoop #(
         hint_enq_invalid = 1'b0;
         if (hint_mech_valid) begin
             if (LEGACY_HINT_FORMAT) begin
-                hint_enq_address = {14'b0, active_hint_word[49:0]};
+                hint_enq_address = active_hint_address;
                 hint_enq_num_of_cl = active_hint_count;
-            end else begin
+            end else if (!active_hint_unused) begin
                 hint_enq_invalid =
-                    (active_hint_count != 0) &&
-                    ((active_hint_word[63:58] != 0) ||
-                     (active_hint_count > 16'(MAX_HINT_CACHELINES)));
+                    (active_hint_count == 0) ||
+                    (active_hint_count > 16'(MAX_HINT_CACHELINES)) ||
+                    (active_hint_address[5:0] != 0) ||
+                    (PACKED_HINT_FORMAT && (active_hint_word[63:58] != 0));
                 if (!hint_enq_invalid) begin
-                    hint_enq_address = {16'b0, active_hint_word[41:0], 6'b0};
+                    hint_enq_address = active_hint_address;
                     hint_enq_num_of_cl = active_hint_count;
                 end
             end
         end
     end
+
+    // synthesis translate_off
+    initial begin
+        if ((MAX_HINT_CACHELINES < 1) || (MAX_HINT_CACHELINES > 65535)) begin
+            $fatal(1, "WPPP hint count limit must fit in 16 bits");
+        end
+        if (LEGACY_HINT_FORMAT && PACKED_HINT_FORMAT) begin
+            $fatal(1, "WPPP hint compatibility formats are mutually exclusive");
+        end
+    end
+    // synthesis translate_on
 endmodule

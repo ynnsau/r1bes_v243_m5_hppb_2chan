@@ -1,7 +1,7 @@
 BUILD_DIR ?= build
 SIM_DIR := sim
 TOP_LEVEL ?= wppp_tb
-QUESTA ?= vsim
+QUESTA ?= ../tools/questa.sh
 SIM_COMPILE ?= 1
 SIM_PLUSARGS ?=
 SIM_RUN_NAME ?= manual

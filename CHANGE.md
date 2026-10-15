@@ -4,6 +4,94 @@ Reverse-chronological outcomes for WPPP source, verification, and workflow
 changes. Open issue state belongs in `BUG.md`; detailed test contracts belong
 in the relevant simulation README.
 
+## 2026-10-15
+
+Issue: validate the fixed-offset CMD-P translation-cache emulator on SPR5
+
+Source baseline: `origin/wppp_atc` at `b92f049`.
+
+1. Reproduced and fixed `WPPP-ATC-TIMER-009`: a timer slot released and reused
+   on the same cycle now retains the new allocation, avoiding an orphaned MSHR.
+2. Reproduced and fixed `WPPP-ATC-READY-010`: the held translated fragment and
+   selected engine now transfer ownership on the same edge. A ready withdrawal
+   cannot lose a registered enqueue pulse.
+3. Reproduced and fixed `WPPP-ATC-FILL-011`: an accepted-fill VPN remains a
+   coalescing candidate through RAM commit, preventing a lookup already in the
+   RAM pipeline from allocating a duplicate translation.
+4. Aligned production hint words with the draft's `{VA[47:0], count[15:0]}`
+   field order and zero-address sentinel. Added explicit old packed-format
+   compatibility; retained the separate legacy direct-PA mode. Counts through
+   65,535 are supported, with alignment and 48-bit range-overflow rejection.
+5. Retained the user-selected fixed-offset mapping model. Modeled translation
+   service is now 440 cycles (1.1 us at 400 MHz); non-power-of-two wrap and
+   auxiliary flush cover every timer slot. Invalid offset alignment is rejected.
+6. Added twelve directed generated-IP tests at full cache geometry. They check
+   the three races, page splitting, a 1,025-page maximum hint, MSHR saturation,
+   coalescing, replacement, PA/VA/offset rejection, flush, FIFO pressure, hint
+   encoding, and coherent statistics CDC. Timer timing was measured at 440
+   cycles to insertion acceptance and 441 to RAM commit.
+7. Added a SPR5 Slurm entry point and full FPGA Edition simulator selection.
+   The module's default Starter Edition cannot acquire a license on SPR5.
+   Simulation tops are preoptimized serially before parallel workers start.
+   Compilation is limited to the allocated 20 CPUs. Simulation notifications
+   are disabled by the Slurm wrapper; the compile batch job owns its pings.
+8. Regenerated 26 missing project IP descriptor outputs with Quartus 25.3.
+   All 29 IP/QIP assignments passed the collateral check; fresh quick
+   elaboration passed in Slurm job 238939. Generated metadata churn was
+   archived rather than mixed into the source change.
+9. Questa FPGA Edition 2025.3 validation: seven standalone cases, five legacy
+   integration cases, four integration stress cases, twelve directed ATC
+   cases, and the production cold-miss/fill/hit integration case passed. The
+   existing direct-engine range-head reproducer remained `XFAIL`. The initial
+   16 workflow-tool unit tests passed. All thirteen ATC cases passed again after
+   the RAM-inference correction in Slurm 238969, with source hashes verified.
+10. Characterized preexisting downstream response loss separately: with NCP
+    writes stalled, a 512-line warm hint issued/received 512 reads but dropped
+    256 responses at the full 256-entry FIFO; 256 correct writes completed
+    after release. Recorded `WPPP-NCP-OVERFLOW-012` and the best-effort delivery
+    limit without changing engine flow control or counting this as a pass.
+11. Corrected `WPPP-ATC-RAM-013`: the replacement-pointer arrays now permit
+    unspecified RAM collision reads, which the existing same-set insertion
+    bypass already hides. An isolated Quartus 25.3 comparison inferred MLABs
+    and reduced each bank's synthesis estimate from 38,057 to 2,971 ALMs and
+    49,278 to 126 registers. The original full run (Slurm 238957) was stopped
+    before fit to avoid implementing the unintended register expansion.
+12. Full-project synthesis passed with the corrected RAM inference under
+    Slurm 238972: 418,419 of 912,800 estimated ALMs (46%). Fit/timing remain
+    pending at handoff. The initial restart (238971) hit a stale reporting
+    database; archiving the interrupted database restored the flow without
+    source changes. Per the user's updated workflow, compilation is handed
+    off with completion job 239046 to archive reports, audit source hashes,
+    and send the final status ping. No 400 MHz timing closure is claimed yet.
+13. Future compilation uses immediate `sbatch` handoff with job-owned status
+    pings, following the reference repo's notification model. Simulation
+    remains under Slurm. Pings put the actual result before long Git context
+    so mobile truncation cannot hide the status. A handoff Pushover message
+    was delivered successfully; no board work was performed. All 25 final
+    workflow-tool tests passed, including eight compilation-handoff tests and
+    the notification truncation regression.
+
+Evidence (ignored local run artifacts):
+
+- `wppp_sim/logs/full_20261015T192431Z/summary.json`
+- `wppp_sim/logs/repro_20261015T192435Z/summary.json`
+- `wppp_integration_sim/logs/full_20261015T192828Z/summary.json`
+- `wppp_integration_sim/logs/stress_20261015T192834Z/summary.json`
+- `wppp_integration_sim/logs/atc_directed_rr_final_20261015/summary.json`
+- `wppp_integration_sim/logs/atc_integration_rr_final_20261015/summary.json`
+- `wppp_integration_sim/logs/atc_{timer,ready,fill}_baseline_20261015/`
+- `wppp_integration_sim/logs/atc_long_ncp_baseline_20261015/`
+- `logs/ip_regen_20261015/` and `logs/quartus_quick_atc_20261015/result.json`
+- `logs/rr_inference_20261015/`
+- `logs/quartus_full_atc_20261015_sources/audit.json` (stopped baseline)
+- `logs/quartus_full_atc_rr_final_fresh_20261015_sources/handoff.json`
+- `logs/validation_20261015/summary.json` (aggregate; completion job updates result)
+- `logs/validation_20261015/final_handoff_tools.log` (25 workflow-tool tests)
+
+The emulator has one fixed-offset address space and a 4 KiB hint page. PASID,
+ATS, arbitrary page mappings, downstream drain, CXL-protocol validation, and
+on-board testing are outside this implementation/validation scope.
+
 ## 2026-08-20
 
 Issue: replace inferred WPPP ATC storage with generated IP

@@ -13,6 +13,21 @@ hardware_test_design/ip/bram/w4096_d64/
 hardware_test_design/ip/bram/w64_d8192/
 hardware_test_design/ip/bram_pgmap_table/
 
+# Quartus 25.3 child implementations restored from checked-in IP descriptors.
+hardware_test_design/common/cdc_fifos/*/fifo_1941/
+hardware_test_design/common/intel_reset_release/intel_reset_release/altera_s10_user_rst_clkgate_1949/
+hardware_test_design/common/ip/bram/*/ram_2port_2060/
+hardware_test_design/common/ip/bram_ahppb/bram_ahppb/ram_2port_2060/
+hardware_test_design/common/ip/fifo/fifo_128w_588d/
+hardware_test_design/common/ip/fifo/*/fifo_1941/
+hardware_test_design/common/ip/fifo_ahppb/fifo_ahppb/fifo_1941/
+hardware_test_design/common/mc_top/altecc_enc_dec_ip/*/altecc_1918/
+hardware_test_design/common/mc_top/emif_ip/emif/altera_emif_fm_278/
+hardware_test_design/common/mc_top/emif_ip/emif_cal_two_ch/altera_emif_cal_278/
+hardware_test_design/common/mc_top/emif_ip/emif_cal_two_ch/altera_emif_cal_iossm_278/
+hardware_test_design/common/mc_top/sip_quartus_ips/*/*/fifo_1941/
+hardware_test_design/**/*_generation_previous.rpt
+
 # Python tooling caches
 __pycache__/
 *.py[cod]

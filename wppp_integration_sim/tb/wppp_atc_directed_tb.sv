@@ -1,0 +1,446 @@
+`timescale 1ns/1ps
+// Focused tests use the production cache/FIFO IP, full 4x16384x8 geometry,
+// and public translation-stage ports. Hierarchical observations only establish
+// that an externally driven corner case was reached; no DUT state is forced.
+module wppp_atc_directed_tb #(
+    parameter int TEST_LATENCY = 440
+);
+    logic clk = 0;
+    always #1.25 clk = ~clk;
+    logic rst_n = 0;
+    logic hint_valid = 0, hint_invalid = 0, hint_sel = 0;
+    logic [63:0] hint_address = 0;
+    logic [15:0] hint_count = 0;
+    logic [63:0] translation_offset = 64'h10000000;
+    logic [63:0] pa_start = 0, pa_span = 64'h0001000000000000;
+    logic flush_req = 0, ready0 = 1, ready1 = 1;
+    wire out_valid, out_sel, flush_busy;
+    wire [63:0] out_address, status;
+    wire [15:0] out_count;
+    wire [63:0] stats [0:16];
+    int emissions = 0, simultaneous_reuse = 0, fill_lookup_stalls = 0;
+    int cycle_number=0, first_allocation_cycle=-1, first_release_cycle=-1, first_commit_cycle=-1;
+    logic [63:0] observed_addr [$];
+    logic [15:0] observed_count [$];
+    logic observed_sel [$];
+    string test_name;
+    wppp_translation_stage #(.TRANSLATION_LATENCY(TEST_LATENCY)) dut (
+        .clk(clk), .rst_n(rst_n), .hint_valid_i(hint_valid),
+        .hint_invalid_i(hint_invalid), .hint_sel_i(hint_sel),
+        .hint_address_i(hint_address), .hint_count_i(hint_count),
+        .translation_offset_i(translation_offset),
+        .pa_range_start_i(pa_start), .pa_range_span_i(pa_span),
+        .flush_req_i(flush_req), .engine0_ready_i(ready0), .engine1_ready_i(ready1),
+        .hint_valid_o(out_valid), .hint_sel_o(out_sel), .hint_address_o(out_address),
+        .hint_count_o(out_count), .flush_busy_o(flush_busy), .status_o(status), .stats_o(stats)
+    );
+    always @(posedge clk) begin
+        cycle_number++;
+        if(rst_n && dut.TRANSLATED.mshr_allocate_event && first_allocation_cycle<0)
+            first_allocation_cycle=cycle_number;
+        if(rst_n && dut.TRANSLATED.mshr_release_event && first_release_cycle<0)
+            first_release_cycle=cycle_number;
+        if(rst_n && dut.TRANSLATED.cache_insert_commit && first_commit_cycle<0)
+            first_commit_cycle=cycle_number;
+        if (rst_n && dut.TRANSLATED.mshr_allocate_event && dut.TRANSLATED.mshr_release_event)
+            simultaneous_reuse++;
+        if (rst_n && dut.TRANSLATED.cache_lookup_valid && !dut.TRANSLATED.cache_lookup_ready && !flush_busy)
+            fill_lookup_stalls++;
+        if (rst_n && out_valid && (out_sel ? ready1 : ready0)) begin
+            emissions++;
+            observed_addr.push_back(out_address);
+            observed_count.push_back(out_count);
+            observed_sel.push_back(out_sel);
+        end
+    end
+    task automatic check(input bit condition, input string detail);
+        if (!condition) begin
+            $display("WPPP_CHECK_ERROR: %s: %s", test_name, detail);
+            $fatal(1, "WPPP_TEST_FAIL: %s", test_name);
+        end
+    endtask
+    task automatic cycles(input int n);
+        repeat(n) @(negedge clk);
+    endtask
+    task automatic send_hint(input logic [63:0] address, input int count, input bit sel=0);
+        @(negedge clk);
+        hint_valid=1; hint_address=address; hint_count=16'(count); hint_sel=sel;
+        @(negedge clk);
+        hint_valid=0; hint_address=0; hint_count=0;
+    endtask
+    task automatic initialize;
+        cycles(5); rst_n=1;
+        wait (!flush_busy); cycles(5);
+        check(status[0], "initial full-geometry cache sweep did not finish");
+    endtask
+    task automatic timer_reuse;
+        send_hint(64'h20000000, 1);
+        cycles(TEST_LATENCY-2);
+        send_hint(64'h20001000, 1, 1);
+        cycles(2*TEST_LATENCY+20);
+        check(simultaneous_reuse==1, $sformatf("timer collision not reached: %0d", simultaneous_reuse));
+        check(stats[3]==2, "two unique misses must be admitted");
+        check(first_release_cycle-first_allocation_cycle==TEST_LATENCY,
+              "first translation fill request did not occur at programmed delay");
+        check(first_commit_cycle-first_allocation_cycle==TEST_LATENCY+1,
+              "first cache insertion did not commit one cycle after fill request");
+        $display("WPPP_ATC_LATENCY: fill_request=%0d cycles, cache_commit=%0d cycles, clock_period=2.5ns",
+                 first_release_cycle-first_allocation_cycle,first_commit_cycle-first_allocation_cycle);
+        if ($test$plusargs("EXPECT_TIMER_REUSE_BUG")) begin
+            check(stats[4]==1 && status[16:8]==1, "baseline did not retain the orphaned second miss");
+            $display("WPPP_REPRODUCED: RUN_ATC_TIMER_REUSE");
+            $finish;
+        end
+        check(stats[4]==2, $sformatf("timer reuse lost a fill: expected 2, actual %0d",stats[4]));
+        check(status[16:8]==0, "timer reuse left orphaned outstanding translation");
+        send_hint(64'h20000000,1); send_hint(64'h20001000,1,1); cycles(30);
+        check(emissions==2, "both completed translations must hit");
+        check(observed_addr[0]==64'h10000000 && observed_addr[1]==64'h10001000,
+              "timer reuse returned wrong translated address");
+        // Repeat a cold page so lookup reaches the cache in its fill cycle.
+        // Same-set fill arbitration must stall the lookup and then report hit.
+        send_hint(64'h60000000,1);
+        cycles(TEST_LATENCY);
+        send_hint(64'h60000000,1);
+        cycles(40);
+        check(fill_lookup_stalls>=2, "simultaneous same-set fill/lookup was not arbitrated");
+        check(stats[1]==3 && stats[3]==3 && stats[2]==0 && emissions==3,
+              "lookup overlapping fill must observe new mapping without redundant miss");
+        expect_fragment(2,64'h50000000,1);
+    endtask
+
+    task automatic expect_fragment(input int index, input logic [63:0] address,
+                                   input int count, input bit sel=0);
+        check(index < emissions, $sformatf("missing fragment %0d, have %0d",index,emissions));
+        check(observed_addr[index] === address && observed_count[index] === 16'(count) &&
+              observed_sel[index] === sel,
+              $sformatf("fragment %0d expected PA=%h count=%0d sel=%0d got PA=%h count=%0d sel=%0d",
+                        index,address,count,sel,observed_addr[index],observed_count[index],observed_sel[index]));
+    endtask
+    task automatic settle;
+        cycles(TEST_LATENCY+60);
+        check(status[16:8]==0, "outstanding translations did not retire");
+    endtask
+    task automatic flush_cache;
+        @(negedge clk); flush_req=1;
+        @(negedge clk); flush_req=0;
+        wait(!flush_busy); cycles(5);
+        check(status[2], "flush completion status missing");
+    endtask
+    task automatic pages;
+        for(int i=0;i<3;i++) send_hint(64'h20000000+(64'(i)<<12),1);
+        settle();
+        check(emissions==0 && stats[4]==3,"cold fragments must fill without emitting");
+        send_hint(64'h20000100,16); cycles(30);
+        expect_fragment(0,64'h10000100,16);
+        send_hint(64'h20000fc0,2,1); cycles(30);
+        expect_fragment(1,64'h10000fc0,1,1); expect_fragment(2,64'h10001000,1,1);
+        send_hint(64'h20000fc0,66); cycles(40);
+        expect_fragment(3,64'h10000fc0,1); expect_fragment(4,64'h10001000,64);
+        expect_fragment(5,64'h10002000,1);
+        send_hint(64'h20010000,1); send_hint(64'h20012000,1); settle();
+        send_hint(64'h20010fc0,66,1); cycles(40);
+        expect_fragment(6,64'h10010fc0,1,1); expect_fragment(7,64'h10012000,1,1);
+        check(emissions==8,"mixed hit/miss must skip only the cold middle page");
+        settle(); send_hint(64'h20010fc0,66,1); cycles(40);
+        expect_fragment(8,64'h10010fc0,1,1); expect_fragment(9,64'h10011000,64,1);
+        expect_fragment(10,64'h10012000,1,1);
+        check(stats[1]==6 && stats[4]==6 && emissions==11,"page split hit/miss accounting mismatch");
+    endtask
+    task automatic max_hint;
+        send_hint(64'h30000fc0,65535);
+        cycles(8000+TEST_LATENCY);
+        check(stats[1]==1025 && stats[3]==1025 && stats[4]==1025,
+              $sformatf("max hint expected 1025 cold pages: miss %0d unique %0d fill %0d",stats[1],stats[3],stats[4]));
+        check(emissions==0 && stats[6]==0 && stats[8]==0 && stats[9]==0,"max hint dropped/misclassified work");
+        send_hint(64'h30000fc0,65535,1); cycles(8000);
+        check(emissions==1025,"max hint must emit 1025 page fragments");
+        expect_fragment(0,64'h20000fc0,1,1);
+        for(int i=1;i<1025;i++) expect_fragment(i,64'h20000000+(64'(i)<<12),(i==1024)?62:64,1);
+    endtask
+    function automatic logic [63:0] collision_va(input int i);
+        return ((64'h40000 ^ (64'(i)<<5) ^ 64'(i))<<12);
+    endfunction
+    task automatic mshr;
+        for(int i=0;i<9;i++) send_hint(collision_va(i),1);
+        send_hint(collision_va(0),1); cycles(100);
+        check(stats[1]==10 && stats[3]==8 && stats[2]==1 && stats[8]==1,
+              $sformatf("same-set MSHR expected miss 10, unique 8, coalesce 1, drop 1 got %0d %0d %0d %0d",
+                         stats[1],stats[3],stats[2],stats[8]));
+        check(status[16:8]==8 && status[32:24]==8,"MSHR occupancy/highwater incorrect");
+        settle(); check(stats[4]==8,"all eight admitted MSHRs must fill");
+        for(int i=0;i<8;i++) send_hint(collision_va(i),1);
+        cycles(100);
+        for(int i=0;i<8;i++) expect_fragment(i,collision_va(i)-translation_offset,1);
+        send_hint(collision_va(8),1); settle();
+        check(stats[4]==9 && stats[3]==9,"MSHR capacity must recover after fill");
+    endtask
+    task automatic replacement;
+        // VA bits[27:14] and[13:12] remain constant; bits>=28 change tag.
+        for(int i=0;i<9;i++) begin
+            send_hint(64'h20000000+(64'(i)<<28),1); settle();
+        end
+        for(int i=1;i<9;i++) send_hint(64'h20000000+(64'(i)<<28),1);
+        cycles(100);
+        check(emissions==8,"eight newest same-set translations must remain resident");
+        for(int i=1;i<9;i++) expect_fragment(i-1,64'h10000000+(64'(i)<<28),1);
+        send_hint(64'h20000000,1); cycles(30);
+        check(stats[1]==10 && emissions==8,"round-robin must evict first of nine tags");
+        settle(); send_hint(64'h30000000,1); send_hint(64'h20000000,1); cycles(40);
+        check(stats[1]==11 && emissions==9,"reinsertion must advance round-robin pointer");
+        expect_fragment(8,64'h10000000,1);
+        // Neighboring bank and the highest supported VPN tag bit remain distinct.
+        send_hint(64'h20001000,1); send_hint(64'h0000800020001000,1); settle();
+        send_hint(64'h20001000,1,1); send_hint(64'h0000800020001000,1,1); cycles(40);
+        expect_fragment(9,64'h10001000,1,1); expect_fragment(10,64'h0000800010001000,1,1);
+    endtask
+    task automatic range_checks;
+        logic [63:0] old_reject, old_invalid, old_unique;
+        send_hint(64'h20000000,1); settle();
+        pa_start=64'h10000100; pa_span=64'd64;
+        send_hint(64'h20000100,1); send_hint(64'h200000c0,1);
+        send_hint(64'h20000140,1); send_hint(64'h20000100,2); cycles(60);
+        expect_fragment(0,64'h10000100,1);
+        check(emissions==1 && stats[5]==3,"range boundary must accept exact fit and reject complete oversize fragment");
+        pa_span=0; send_hint(64'h20000100,1); cycles(20);
+        pa_start=64'hffffffffffffffc0; pa_span=128;
+        send_hint(64'h20000100,1); cycles(20);
+        check(stats[5]==5 && emissions==1,"zero-span/overflow PA windows must reject");
+        old_unique=stats[3];
+        translation_offset=64'h10000001; send_hint(64'h20010000,1); cycles(20);
+        translation_offset=64'h30000000; send_hint(64'h20010000,1); cycles(20);
+        translation_offset=64'h0010000000000000; send_hint(64'h20010000,1); cycles(20);
+        check(stats[5]==8 && stats[3]==old_unique,"invalid translation offsets must reject before admission");
+        translation_offset=64'h10000000;
+        old_invalid=stats[6];
+        send_hint(64'h20000001,1); send_hint(64'h0001000020000000,1);
+        send_hint(64'h20000000,0); send_hint(64'h0000ffffffffffc0,2);
+        cycles(20);
+        check(stats[6]==old_invalid+4 && stats[3]==old_unique,"malformed/overflowing VA hints must be rejected");
+        pa_start=0; pa_span=64'h0001000000000000;
+        send_hint(64'h0000ffffffffffc0,1); settle();
+        send_hint(64'h0000ffffffffffc0,1); cycles(30);
+        expect_fragment(1,64'h0000ffffefffffc0,1);
+        check(stats[6]==old_invalid+4, "VA range ending exactly at 2^48 must remain valid");
+    endtask
+    task automatic flush_checks;
+        logic [63:0] fill_before, miss_before;
+        // For default 440, exercise a timer slot beyond the old 8-bit sweep.
+        if(TEST_LATENCY>300) begin
+            while(dut.TRANSLATED.timer_ptr!=300) @(negedge clk);
+        end
+        send_hint(64'h20000000,1); send_hint(64'h20001000,1); cycles(30);
+        check(status[16:8]==2,"pending flush setup did not admit two translations");
+        fill_before=stats[4];
+        @(negedge clk); flush_req=1;
+        @(negedge clk); flush_req=0;
+        send_hint(64'h20002000,1);
+        wait(!flush_busy); cycles(2*TEST_LATENCY+20);
+        check(stats[4]==fill_before && status[16:8]==0 && emissions==0,
+              "flush must cancel timer entries including slots above 255");
+        check(stats[11]==2 && stats[10]>=1,"flush cancellation/drop accounting mismatch");
+        send_hint(64'h20000000,1); settle();
+        ready0=0; send_hint(64'h20000000,1);
+        cycles(30);
+        check(dut.TRANSLATED.hint_state==3,"blocked emit state not reached");
+        send_hint(64'h20000040,1); send_hint(64'h20000080,1); cycles(5);
+        fill_before=stats[4]; flush_cache(); ready0=1; cycles(2*TEST_LATENCY+20);
+        check(emissions==0 && stats[4]==fill_before,"flush leaked blocked or queued pre-engine work");
+        check(stats[10]>=4,"flush must account for blocked fragment plus queued hints");
+        miss_before=stats[1]; send_hint(64'h20000000,1); cycles(30);
+        check(stats[1]==miss_before+1 && emissions==0,"flushed cache entry must miss");
+        settle(); send_hint(64'h20000000,1); cycles(30);
+        expect_fragment(0,64'h10000000,1);
+    endtask
+    task automatic fill_phases;
+        logic [63:0] va, before_fill, before_unique;
+        int before_emissions;
+        for(int phase=-3;phase<=3;phase++) begin
+            va=64'h70000000+(64'(phase+3)<<12);
+            before_fill=stats[4]; before_unique=stats[3]; before_emissions=emissions;
+            send_hint(va,1);
+            // The initial lookup needs two cycles between cache acceptance and
+            // miss classification. Offset the second hint to place its cache
+            // request immediately before, during, or after the delayed fill.
+            cycles(TEST_LATENCY+phase);
+            send_hint(va,1);
+            settle();
+            $display("WPPP_ATC_FILL_PHASE: offset=%0d unique=%0d fills=%0d emitted=%0d",
+                     phase,stats[3]-before_unique,stats[4]-before_fill,emissions-before_emissions);
+            if($test$plusargs("EXPECT_FILL_RACE_BUG") && phase==-1) begin
+                check(stats[3]==before_unique+2 && stats[4]==before_fill+2,
+                      "baseline did not duplicate the translation across lookup/fill race");
+                $display("WPPP_REPRODUCED: RUN_ATC_FILL_PHASES");
+                $finish;
+            end
+            check(stats[3]==before_unique+1 && stats[4]==before_fill+1,
+                  $sformatf("fill overlap phase %0d allocated or inserted duplicate translation",phase));
+            for(int i=before_emissions;i<emissions;i++) expect_fragment(i,va-translation_offset,1);
+            before_emissions=emissions;
+            send_hint(va,1); cycles(30);
+            check(emissions==before_emissions+1,"completed translation must hit after overlap");
+            expect_fragment(before_emissions,va-translation_offset,1);
+        end
+    endtask
+    task automatic ready_race;
+        send_hint(64'h20000000,1); settle();
+        send_hint(64'h20000000,1);
+        while(!out_valid) @(negedge clk);
+        // A consumer can withdraw its queue-ready before the accepting edge.
+        // The fragment must remain owned by translation until ready returns.
+        ready0=0; cycles(8);
+        check(emissions==0, "fragment was consumed despite selected-engine backpressure");
+        ready0=1; cycles(30);
+        check(emissions==1, "ready transition lost or duplicated the pending fragment");
+        expect_fragment(0,64'h10000000,1);
+    endtask
+    task automatic pressure;
+        send_hint(64'h20000000,1); settle();
+        ready0=0; send_hint(64'h20000000,1); cycles(30);
+        check(dut.TRANSLATED.hint_state==3,"pressure setup did not block selected engine");
+        @(negedge clk);
+        for(int i=1;i<=64;i++) begin
+            hint_valid=1; hint_address=64'h20000000+64'(i*64); hint_count=1; hint_sel=0;
+            @(negedge clk);
+        end
+        hint_valid=0; hint_address=0; hint_count=0; cycles(10);
+        check(emissions==0 && stats[7]==32,"full decoded FIFO must drop exactly 32 excess hints");
+        check(stats[12]>=32 && stats[14]==1,"FIFO full cycles/episode accounting mismatch");
+        ready0=1; cycles(400);
+        check(emissions==33,"blocked fragment and 32 queued hints must drain exactly once");
+        for(int i=0;i<33;i++) expect_fragment(i,64'h10000000+64'(i*64),1);
+        ready0=0; send_hint(64'h20000080,1,1); cycles(30);
+        expect_fragment(33,64'h10000080,1,1);
+        check(emissions==34,"other engine readiness must be independent");
+    endtask
+
+    // Exercise the actual held-bus CDC with unrelated clocks and counter words
+    // that carry independent check relationships across all 64 bits.
+    logic dst_clk=0;
+    always #1.85 dst_clk=~dst_clk;
+    logic [63:0] cdc_sequence=0;
+    wire [63:0] pattern_src[0:3];
+    wire [63:0] pattern_dst[0:3];
+    wire [63:0] stage_dst[0:16];
+    int coherent_snapshots=0;
+    logic [63:0] previous_snapshot=0;
+    assign pattern_src[0]=cdc_sequence;
+    assign pattern_src[1]=~cdc_sequence;
+    assign pattern_src[2]=cdc_sequence ^ 64'hc35a96f001234567;
+    assign pattern_src[3]=cdc_sequence+64'h00000001ffffffff;
+    always @(posedge clk) if(!rst_n) cdc_sequence<=0;
+        else cdc_sequence<=cdc_sequence+64'h0000000100000001;
+    wppp_stats_cdc #(.STATS_COUNT(4),.SNAPSHOT_LOG2_CYCLES(4)) patterned_cdc (
+        .src_clk(clk),.src_rst_n(rst_n),.src_stats(pattern_src),
+        .dst_clk(dst_clk),.dst_rst_n(rst_n),.dst_stats(pattern_dst));
+    wppp_stats_cdc #(.STATS_COUNT(17)) stage_cdc (
+        .src_clk(clk),.src_rst_n(rst_n),.src_stats(stats),
+        .dst_clk(dst_clk),.dst_rst_n(rst_n),.dst_stats(stage_dst));
+    always @(negedge dst_clk) begin
+        if(rst_n && test_name=="RUN_ATC_STATS_CDC" && pattern_dst[0]!=0) begin
+            check(pattern_dst[1]===~pattern_dst[0] &&
+                  pattern_dst[2]===(pattern_dst[0]^64'hc35a96f001234567) &&
+                  pattern_dst[3]===(pattern_dst[0]+64'h00000001ffffffff),
+                  "CDC snapshot tore across counter bits/words");
+            if(pattern_dst[0]!=previous_snapshot) coherent_snapshots++;
+            previous_snapshot=pattern_dst[0];
+        end
+    end
+    task automatic stats_cdc_checks;
+        send_hint(64'h20000000,1); send_hint(64'h20000000,1); settle();
+        send_hint(64'h20000000,1); cycles(200);
+        check(coherent_snapshots>20,"CDC did not deliver repeated asynchronous snapshots");
+        for(int i=0;i<17;i++) check(stage_dst[i]===stats[i],$sformatf("CSR snapshot counter %0d stale",i));
+        check(stage_dst[0]==1 && stage_dst[1]==2 && stage_dst[2]==1 && stage_dst[4]==1,
+              "CSR snapshot does not reflect hit/coalesced miss/fill activity");
+    endtask
+
+    logic snoop_awvalid=0;
+    logic [51:0] snoop_awaddr=0;
+    logic [511:0] snoop_wdata=0;
+    wire snoop_sel,snoop_invalid,packed_sel,packed_invalid;
+    wire [63:0] snoop_address,snoop_drops,snoop_full,snoop_episodes,packed_address;
+    wire [15:0] snoop_count,packed_count;
+    logic snoop_monitor=0, packed_monitor=0;
+    logic [63:0] snoop_addresses[$];
+    logic [15:0] snoop_counts[$];
+    int snoop_invalids=0,packed_valids=0;
+    wppp_hint_snoop snoop (
+        .clk(clk),.rst_n(rst_n),.host_awvalid(snoop_awvalid),.host_awaddr(snoop_awaddr),
+        .host_wdata(snoop_wdata),.hint_mech_addr(64'h90000000),
+        .hint_enq_sel(snoop_sel),.hint_enq_address(snoop_address),
+        .hint_enq_num_of_cl(snoop_count),.hint_enq_invalid(snoop_invalid),
+        .hint_line_drop_count(snoop_drops),.hint_line_full_cycle_count(snoop_full),
+        .hint_line_full_episode_count(snoop_episodes));
+    wppp_hint_snoop #(.PACKED_HINT_FORMAT(1)) packed_snoop (
+        .clk(clk),.rst_n(rst_n),.host_awvalid(snoop_awvalid),.host_awaddr(snoop_awaddr),
+        .host_wdata(snoop_wdata),.hint_mech_addr(64'h90000000),
+        .hint_enq_sel(packed_sel),.hint_enq_address(packed_address),
+        .hint_enq_num_of_cl(packed_count),.hint_enq_invalid(packed_invalid),
+        .hint_line_drop_count(),.hint_line_full_cycle_count(),.hint_line_full_episode_count());
+    always @(posedge clk) begin
+        if(snoop_monitor) begin
+            if(snoop_invalid) snoop_invalids++;
+            if(snoop_address!=0) begin snoop_addresses.push_back(snoop_address); snoop_counts.push_back(snoop_count); end
+        end
+        if(packed_monitor && packed_address!=0) begin
+            check(!packed_invalid && packed_address==64'h20000000 && packed_count==16'd128,
+                  "explicit packed compatibility decode mismatch");
+            packed_valids++;
+        end
+    end
+    task automatic snoop_write(input logic [51:0] address,input logic [511:0] data);
+        @(negedge clk); snoop_awvalid=1; snoop_awaddr=address; snoop_wdata=data;
+        @(negedge clk); snoop_awvalid=0;
+    endtask
+    task automatic hint_abi;
+        logic [511:0] line_data;
+        snoop_monitor=1; line_data='0;
+        line_data[0+:64]={48'h000020000040,16'd1};
+        line_data[64+:64]={48'b0,16'hffff}; // Zero VA is unused regardless of count.
+        line_data[128+:64]={48'h000020000001,16'd1};
+        line_data[192+:64]={48'h000020000000,16'd0};
+        line_data[256+:64]={48'h800020000000,16'hffff};
+        line_data[320+:64]={48'hffff00000000,16'd3};
+        snoop_write(52'h90000480,line_data);
+        snoop_write(52'h900004c0,line_data); // busy line is dropped atomically
+        cycles(12);
+        check(snoop_addresses.size()==3 && snoop_invalids==2,"paper ABI valid/unused/invalid classification wrong");
+        check(snoop_addresses[0]==64'h20000040 && snoop_counts[0]==1 &&
+              snoop_addresses[1]==64'h0000800020000000 && snoop_counts[1]==65535 &&
+              snoop_addresses[2]==64'h0000ffff00000000 && snoop_counts[2]==3,
+              "paper ABI address/count bits decoded incorrectly");
+        check(snoop_drops==1 && snoop_full==8 && snoop_episodes==1,"snoop line pressure accounting wrong");
+        snoop_write(52'h90001000,line_data); cycles(12);
+        check(snoop_addresses.size()==3,"write outside configured 4 KiB hint page was captured");
+        snoop_monitor=0; packed_monitor=1; line_data='0;
+        line_data[0+:64]={6'b0,16'd128,42'h800000};
+        snoop_write(52'h90000000,line_data); cycles(12);
+        check(packed_valids==1,"packed compatibility did not decode exactly one hint");
+    endtask
+    initial begin
+        if($test$plusargs("RUN_ATC_PAGES")) test_name="RUN_ATC_PAGES";
+        else if($test$plusargs("RUN_ATC_MAX_HINT")) test_name="RUN_ATC_MAX_HINT";
+        else if($test$plusargs("RUN_ATC_MSHR")) test_name="RUN_ATC_MSHR";
+        else if($test$plusargs("RUN_ATC_REPLACEMENT")) test_name="RUN_ATC_REPLACEMENT";
+        else if($test$plusargs("RUN_ATC_RANGE")) test_name="RUN_ATC_RANGE";
+        else if($test$plusargs("RUN_ATC_FLUSH")) test_name="RUN_ATC_FLUSH";
+        else if($test$plusargs("RUN_ATC_FILL_PHASES")) test_name="RUN_ATC_FILL_PHASES";
+        else if($test$plusargs("RUN_ATC_READY_RACE")) test_name="RUN_ATC_READY_RACE";
+        else if($test$plusargs("RUN_ATC_PRESSURE")) test_name="RUN_ATC_PRESSURE";
+        else if($test$plusargs("RUN_ATC_STATS_CDC")) test_name="RUN_ATC_STATS_CDC";
+        else if($test$plusargs("RUN_ATC_HINT_ABI")) test_name="RUN_ATC_HINT_ABI";
+        else test_name="RUN_ATC_TIMER_REUSE";
+        initialize();
+        case(test_name)
+            "RUN_ATC_PAGES":pages(); "RUN_ATC_MAX_HINT":max_hint();
+            "RUN_ATC_MSHR":mshr(); "RUN_ATC_REPLACEMENT":replacement();
+            "RUN_ATC_RANGE":range_checks(); "RUN_ATC_FLUSH":flush_checks();
+            "RUN_ATC_FILL_PHASES":fill_phases(); "RUN_ATC_READY_RACE":ready_race(); "RUN_ATC_PRESSURE":pressure(); "RUN_ATC_STATS_CDC":stats_cdc_checks();
+            "RUN_ATC_HINT_ABI":hint_abi(); default:timer_reuse();
+        endcase
+        $display("WPPP_TEST_PASS: %s",test_name);
+        $finish;
+    end
+    initial begin #10000000; $fatal(1,"WPPP_TEST_FAIL: watchdog"); end
+endmodule

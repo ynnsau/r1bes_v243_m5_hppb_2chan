@@ -45,7 +45,9 @@ module wppp_translation_cache_bank #(
     // The replacement pointer is per set as required.  It is sampled into
     // the one-cycle insertion pipeline.  Consecutive inserts to the same set
     // bypass the not-yet-written pointer and therefore still advance RR.
-    (* ramstyle = "MLAB" *) logic [WAY_WIDTH-1:0] rr_mem [SETS];
+    // Same-address reads during writes are bypassed below; their RAM output
+    // is unused, so permit the MLAB's native read-during-write behavior.
+    (* ramstyle = "MLAB, no_rw_check" *) logic [WAY_WIDTH-1:0] rr_mem [SETS];
     logic                    insert_pipe_valid;
     logic [INDEX_WIDTH-1:0]  insert_pipe_index;
     logic [TAG_WIDTH-1:0]    insert_pipe_tag;

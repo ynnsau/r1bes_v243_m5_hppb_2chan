@@ -18,14 +18,14 @@ window.
 | 68 | `0x220` | `WPPP_ATC_STATUS` | Output, RO | ATC readiness, flush state, and live MSHR occupancy; see the field table below. |
 | 69 | `0x228` | `WPPP_ATC_HIT_COUNT` | Output, RO | Number of page-fragment lookups that hit. |
 | 70 | `0x230` | `WPPP_ATC_MISS_COUNT` | Output, RO | Number of page-fragment lookups that miss. Every miss is counted, including coalesced and dropped misses. |
-| 71 | `0x238` | `WPPP_ATC_COALESCED_MISS_COUNT` | Output, RO | Misses that found the same VPN already in an MSHR. These misses are dropped and share the existing eventual insertion. |
+| 71 | `0x238` | `WPPP_ATC_COALESCED_MISS_COUNT` | Output, RO | Misses matching the same VPN in an MSHR or an accepted fill awaiting RAM commit. They are dropped and share that insertion. |
 | 72 | `0x240` | `WPPP_ATC_UNIQUE_MISS_COUNT` | Output, RO | Misses that successfully allocated a new MSHR and timer slot. |
 | 73 | `0x248` | `WPPP_ATC_INSERTION_COUNT` | Output, RO | Translation-cache writes that committed after modeled translation service. |
-| 74 | `0x250` | `WPPP_ATC_PA_REJECT_COUNT` | Output, RO | Fragments rejected by the post-translation PA guard, plus translations rejected because the offset is wider than 52 bits or subtraction would underflow. |
-| 75 | `0x258` | `WPPP_ATC_INVALID_HINT_COUNT` | Output, RO | Nonzero hint slots rejected for invalid format, reserved bits, or a count greater than 128 cachelines. |
+| 74 | `0x250` | `WPPP_ATC_PA_REJECT_COUNT` | Output, RO | Fragments rejected by the PA guard, plus translations rejected for an unaligned/overwide offset or subtraction underflow. |
+| 75 | `0x258` | `WPPP_ATC_INVALID_HINT_COUNT` | Output, RO | Malformed hints: unaligned/out-of-width VA, zero count for a nonzero address, or a range extending above 2^48. Reserved bits are checked only in explicit packed-format compatibility mode. |
 | 76 | `0x260` | `WPPP_ATC_DECODED_FIFO_DROP_COUNT` | Output, RO | Valid decoded hint records dropped because the 32-entry ATC ingress FIFO could not accept them. |
 | 77 | `0x268` | `WPPP_ATC_MSHR_ADMISSION_DROP_COUNT` | Output, RO | Unique misses dropped because all eight MSHR ways in the selected hashed set were occupied. |
-| 78 | `0x270` | `WPPP_ATC_TIMER_DROP_COUNT` | Output, RO | Unique misses dropped because the selected 128-cycle timer-wheel slot was occupied. |
+| 78 | `0x270` | `WPPP_ATC_TIMER_DROP_COUNT` | Output, RO | Unique misses dropped because the selected translation timer slot could not be reused. Production service delay is 440 cycles. |
 | 79 | `0x278` | `WPPP_ATC_FLUSH_HINT_DROP_COUNT` | Output, RO | Queued, active, or newly arriving pre-WPPP hint records discarded by a CSR flush. |
 | 80 | `0x280` | `WPPP_ATC_MSHR_FLUSH_CANCEL_COUNT` | Output, RO | In-flight unique translations canceled by a CSR flush. |
 | 81 | `0x288` | `WPPP_ATC_DECODED_FIFO_FULL_CYCLES` | Output, RO | 400 MHz cycles during which the decoded-hint FIFO reported full. |
@@ -108,3 +108,30 @@ The POR sweep also holds `ready` low for 16,384 fast-clock cycles, approximately
 40.96 microseconds at 400 MHz. A flush discards pre-WPPP queued and active
 fragments and cancels translations in flight. Fragments already accepted by a
 WPPP engine FIFO continue normally.
+
+## Emulator Software Contract
+
+The production command is eight 64-bit words in a 64-byte line. Each word is
+`(va << 16) | count`, where VA is an unsigned 48-bit, 64-byte-aligned address
+and count is 1 through 65,535. Address zero marks an unused word. The maximum
+hint is 4 MiB minus 64 bytes; zero count does not encode 4 MiB. The exclusive
+end of a hint must not exceed 2^48. This matches the draft's Code 1 field order
+without relying on implementation-defined C bitfields.
+
+Translation is a single global, page-aligned, nonnegative offset. Each target
+mapping must satisfy `PA = VA - offset`; this is not a host page-table walker
+or PCIe ATS implementation. The modeled miss service is 440 cycles (1.1 us at
+400 MHz) before cache insertion acceptance, followed by one RAM-write cycle.
+The missed page fragment is dropped; future hints may hit the filled entry.
+
+Delivery after an ATC hit is also best-effort: downstream responses may be
+discarded when an engine's 256-entry NCP response FIFO fills. Existing ATC and
+hint-FIFO counters do not count those response drops. Maximum hint-count
+support is not an end-to-end completion guarantee; see `WPPP-NCP-OVERFLOW-012`
+in `BUG.md` for the 512-line stalled-output reproducer.
+
+The hint region remains one 4 KiB page and no process ID is carried. Regions
+must stay read-only with unchanged mappings while any downstream read/push is
+outstanding. Disabling hints and flushing the ATC does not acknowledge an
+end-to-end drain. The draft's PASID/ATS and OS revocation protocol remain
+outside this emulator.
