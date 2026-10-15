@@ -212,4 +212,12 @@ single-project runners: four CPUs/16 GB with Quartus 26.1 FPGA Edition for
 simulation, 20 CPUs/60 GB with Quartus 25.3 for compilation. Compilation uses
 `sbatch` and immediately returns the job ID and evidence paths. The batch job
 sends start and terminal status pings; no polling agent remains attached.
-No board programming or bitstream publication is part of this workflow.
+The complete `sim-validate` gate records a validation receipt and source hashes.
+Compilation verifies that receipt, reserves the worktree, checks inputs again
+in the batch job, and archives fresh reports with hashes. This makes the
+simulation-to-compilation handoff recoverable from tracked workflow tools.
+The maintained branch is `codex/wppp-atc-ready` in the current checkout; the
+older sibling development worktree remains a historical evidence location.
+Follow the [SPR5 runbook](README_LOCAL_MACHINE.md) for clean-checkout setup,
+one-shot status checks, and failure recovery. No board programming or bitstream
+publication is part of this workflow.

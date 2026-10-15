@@ -96,13 +96,31 @@ as part of the ATC range:
 
 ## Programming Sequence
 
-1. Clear `PREFETCH_INTERVAL[31]` so new hints are not admitted.
+1. Clear `PREFETCH_INTERVAL[31]` so new hints are not admitted. Serialize
+   software access to the flush control and wait, with a bounded timeout, for
+   any POR/previous sweep to reach `flush_busy == 0`, `ready == 1`, and
+   `flush_complete == 1` before issuing a new request.
 2. Program `CXL_START_PA`, `CSR_ADDR_UB`, and the page-aligned
    `WPPP_ATC_TRANSLATION_OFFSET`.
 3. Write one to `WPPP_ATC_FLUSH[0]`.
-4. Poll `WPPP_ATC_STATUS` until `flush_busy == 0`, `ready == 1`, and
-   `flush_complete == 1`.
-5. Set `PREFETCH_INTERVAL[31]` when traffic may resume.
+4. With a bounded timeout, observe acknowledgement of this request:
+   `flush_busy == 1` or `flush_complete == 0` after the write. Serialize flush
+   requests so the observed transition cannot belong to another requester.
+   A preexisting `flush_complete == 1` does not acknowledge the new write;
+   the request takes time to cross into the ATC clock domain.
+5. After that acknowledgement, poll with a bounded timeout until
+   `flush_busy == 0`, `ready == 1`, and `flush_complete == 1`.
+6. Set `PREFETCH_INTERVAL[31]` only after the acknowledged sweep completes.
+
+If polling misses both the busy interval and completion-clear interval, the
+returned idle/complete level cannot distinguish the old sweep from the new
+one. Treat this as an unacknowledged/unknown outcome and leave admission
+disabled; a delay or a stale high completion level is not proof of acceptance.
+The present CSR has no request/completion sequence number. Robust software
+that may stop polling for longer than the sweep needs a future tagged
+completion interface (or another independently verified acknowledgement), not
+an assumption that the final level refers to its write. Timeout handling must
+preserve this distinction.
 
 The POR sweep also holds `ready` low for 16,384 fast-clock cycles, approximately
 40.96 microseconds at 400 MHz. A flush discards pre-WPPP queued and active

@@ -4,8 +4,9 @@ This suite isolates `wppprefetch_rw_pipeline_v2` and preserves the original
 expected-pass cases and known-defect reproducers. Hint snooping, fake CXL/MC
 routing, and CPU-side sink checks live in the separate
 [AXI integration suite](../wppp_integration_sim/README.md). That suite runs an
-explicit legacy direct-PA compatibility mode; neither suite currently proves
-the production VA translation-cache path.
+explicit legacy direct-PA compatibility mode for historical cases and separate
+production ATC integration/directed tests using generated RAM/FIFO models.
+The standalone suite itself does not instantiate the translation cache.
 
 This harness verifies the production `wppprefetch_rw_pipeline_v2` hierarchy in
 isolation. It is optimized for fast protocol/ownership feedback; full-project
@@ -14,33 +15,36 @@ compile.
 
 ## Requirements
 
-```bash
-module load quartus/26.1
-vsim -version
-```
-
-The current module supplies Questa FSE 2025.3.
+Use the [SPR5 runbook](../README_LOCAL_MACHINE.md) to prepare generated IP and
+run simulation under Slurm. The wrapper loads Quartus 26.1 and
+`tools/questa.sh` selects the licensed Questa FPGA Edition 2025.3 executable at
+`/research/software/quartus/26.1/questa_fe/bin/vsim`. The module's default
+Starter Edition (`questa_fse`) fails license checkout on SPR5.
 
 ## Commands
 
 From the repository root:
 
 ```bash
-make sim-smoke
-make sim-focused
-make sim-full
-make sim-repro
+tools/run_spr5.sh simulation sim-smoke
+tools/run_spr5.sh simulation sim-focused
+tools/run_spr5.sh simulation sim-full
+tools/run_spr5.sh simulation sim-repro
+# Complete acceptance gate across both suites and workflow tools:
+tools/run_spr5.sh simulation sim-validate
 ```
 
-Or run one case directly:
+Inside an existing SPR5 Slurm allocation with the simulation module loaded,
+run one case directly:
 
 ```bash
 make -C wppp_sim compile
 make -C wppp_sim sim-fast SIM_PLUSARGS=+RUN_SINGLE_HINT WORKFLOW_NOTIFY=0
 ```
 
-Use `make -C wppp_sim list-sim-tiers` for the tier summary. Regression pings
-are enabled by default; append `WORKFLOW_NOTIFY=0` for silent iteration.
+Use `make -C wppp_sim list-sim-tiers` for the tier summary. The Slurm simulation
+wrapper disables notifications. Direct make invocations support aggregate
+pings; keep `WORKFLOW_NOTIFY=0` for local iteration.
 
 ## Expected-Pass Catalog
 
@@ -100,20 +104,20 @@ plan.json
 summary.json
 ```
 
-Run directories are ignored and must be unique/nonempty. The default names
+Run directories are ignored and must be unique and initially empty. A
+nonempty directory is rejected so previous artifacts cannot count as new evidence. The default names
 include a UTC timestamp. Duration history is kept under
 `wppp_sim/logs/.duration_history.json` to start longer tests first.
 
 ## Maintained Status
 
-On 2026-08-18, using Questa FSE 2025.3:
+The 2026-10-15 validation using licensed Questa FPGA Edition 2025.3 passed all
+seven standalone functional cases and classified the maintained range-head
+reproducer as one XFAIL. The integration suites separately contributed 22
+functional passes, including 12 directed ATC cases and the production cold/hit
+path. The [change log](../CHANGE.md) records the historical evidence paths.
 
-- focused profile: 5/5 PASS;
-- full profile: 6/6 PASS;
-- expected-fail profile: 2/2 XFAIL;
-- simulator compilation: zero errors;
-- known elaboration warning: 7-bit WPPP NCP AWUSER connects to a 6-bit
-  `axi_ports.awuser` field (`WPPP-AWUSER-WIDTH-003`).
-
-This snapshot describes the working tree at the time of workflow migration;
-the machine-readable artifacts remain local and ignored.
+These counts describe that run, not proof for subsequent changes. A new build
+requires the complete `sim-validate` gate and its matching validation receipt.
+The known 7-bit NCP AWUSER to 6-bit AXI field truncation remains documented as
+`WPPP-AWUSER-WIDTH-003` in [BUG.md](../BUG.md).

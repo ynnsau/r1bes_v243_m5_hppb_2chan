@@ -54,8 +54,11 @@ integration. (The WPPP-generated NCP path has its own AW-then-W behavior.)
 
 ## Quick Start
 
-On SPR5, run simulation in Slurm with the full FPGA Edition simulator supplied
-by Quartus 26.1. The wrapper selects it ahead of the module's Starter Edition:
+Start with the ordered [SPR5 setup and operations runbook](README_LOCAL_MACHINE.md)
+for a fresh checkout, project-IP generation, and recovery. The maintained
+branch is `codex/wppp-atc-ready`; source and workflow tools are in this checkout.
+On SPR5, simulation runs under Slurm with the licensed FPGA Edition simulator
+supplied by Quartus 26.1:
 
 ```bash
 tools/run_spr5.sh simulation sim-smoke
@@ -75,27 +78,32 @@ the [integration simulation guide](wppp_integration_sim/README.md).
 Quartus project validation remains on the project-matched 25.3 release:
 
 ```bash
+module purge
+module load quartus/25.3
 make quartus-preflight
+# Requires a matching successful sim-validate receipt:
 tools/run_spr5.sh compile quartus-quick
 # Long run, when full implementation and timing evidence are required:
 tools/run_spr5.sh compile quartus-full MIN_WNS=0
 ```
 
 Generated IP is local build collateral. On a fresh checkout, use
-`make quartus-ip-check` and `make quartus-ip-plan` to inventory and plan
-project-matched recovery. The current project has 29 IP assignments. The SPR5
+`make quartus-ip-check` and `python3 tools/prepare_ip.py --plan` to inventory
+and plan project-matched recovery; the runbook gives the Slurm generation step. The current project has 29 IP assignments. The SPR5
 workflow uses four CPUs/16 GB for simulations and 20 CPUs/60 GB for compilation,
 in the `def` partition. Compilation submits `sbatch` and hands control back
-immediately; the job sends start and completion/error status pings. It does not
-program or publish a bitstream.
+immediately; the job sends start and completion/error status pings. Validated
+source identity and a worktree reservation guard each submission, and reports
+are archived per run. Use `tools/run_spr5.sh compile-status` for a one-shot
+status check. It does not program or publish a bitstream.
 
 The ATC remains a fixed-offset emulator for one address space, without PASID,
 ATS, or downstream drain. Keep mappings and read-only data stable while work
 is outstanding. See the [software contract](docs/WPPP_ATC_CSR.md).
 
-Regression and compile targets send best-effort start/completion/error pings by
-default. Use `WORKFLOW_NOTIFY=0` for a deliberately silent local run. No
-credential is stored in the repository.
+The Slurm simulation wrapper is silent. Compile batch jobs send best-effort
+start/completion/error pings by default. No credential is stored in the
+repository; notification failures do not change the build result.
 
 ## Documentation
 

@@ -50,3 +50,4 @@ wppp_integration_sim/*.wlf
 
 # Workflow run artifacts
 logs/
+.workflow/

@@ -11,6 +11,9 @@ from pathlib import Path
 import subprocess
 import sys
 
+from workflow_guard import (finish_reservation, quartus_lock, read_json, require_same,
+                            source_manifest, utc_now, validate_receipt, write_json)
+
 
 def notify(manifest: dict, event: str, priority: str, status: str, body: str) -> None:
     if not manifest["notify"]:
@@ -32,14 +35,59 @@ def notify(manifest: dict, event: str, priority: str, status: str, body: str) ->
         print(f"warning: compile notification unavailable: {exc}", file=sys.stderr)
 
 
+def execute(manifest: dict) -> int:
+    repo, run_dir = Path(manifest["repo"]), Path(manifest["run_dir"])
+    audit = {"status": "fail", "started_at": utc_now(), "token": manifest["token"]}
+    rc = 1
+    try:
+        with quartus_lock(repo, manifest["token"]) as lock_fd:
+            expected = read_json(Path(manifest["source_manifest"]))
+            before = source_manifest(repo)
+            write_json(run_dir / "sources.started.json", before)
+            require_same(expected, before, "Batch start")
+            validate_receipt(read_json(Path(manifest["validation_receipt"])), before)
+            audit["start"] = "pass"
+            env = dict(os.environ)
+            for key in ("MAKEFLAGS", "MFLAGS", "MAKEOVERRIDES"):
+                env.pop(key, None)
+            env.update(WPPP_COMPILE_TOKEN=manifest["token"], WPPP_QUARTUS_LOCK_FD=str(lock_fd))
+            try:
+                rc = subprocess.run(["make", *manifest["make_args"]], cwd=repo, env=env,
+                                    pass_fds=(lock_fd,), check=False).returncode
+            finally:
+                after = source_manifest(repo)
+                write_json(run_dir / "sources.finished.json", after)
+                require_same(expected, after, "Batch completion")
+            audit.update(status="pass", finish="pass")
+    except (OSError, RuntimeError) as exc:
+        audit["reason"] = str(exc)
+        print(f"Compile source/lock guard: {exc}", file=sys.stderr)
+        rc = rc or 1
+    finally:
+        audit["completed_at"] = utc_now()
+        write_json(run_dir / "source_audit.json", audit)
+    return rc
+
+
 def finish(manifest: dict, started_ns: int, make_rc: int) -> int:
     reasons, timing_reasons, results = [], [], {}
+    try:
+        audit_path = Path(manifest["run_dir"]) / "source_audit.json"
+        if audit_path.stat().st_mtime_ns < started_ns:
+            raise RuntimeError("Source audit predates this batch job")
+        audit = read_json(audit_path)
+        if audit.get("token") != manifest["token"]:
+            raise RuntimeError("Source audit reservation token does not match this submission")
+        if audit.get("status") != "pass":
+            reasons.append("Source/lock guard failed: " + audit.get("reason", "incomplete audit"))
+    except (RuntimeError, OSError) as exc:
+        reasons.append(str(exc))
     for mode, raw_path in manifest["expected_results"].items():
         path = Path(raw_path)
         try:
             if path.stat().st_mtime_ns < started_ns:
                 raise ValueError("result predates this batch job")
-            result = json.loads(path.read_text())
+            result = read_json(path)
             if result.get("mode") != mode:
                 raise ValueError("result mode does not match requested target")
             status = result.get("status")
@@ -60,7 +108,7 @@ def finish(manifest: dict, started_ns: int, make_rc: int) -> int:
                     timing_reasons.append(f"full: setup WNS {wns:.3f} ns missed the {threshold:.3f} ns gate")
             elif status != "pass":
                 reasons.append(f"{mode}: unexpected result status {status}")
-        except (OSError, ValueError, TypeError) as exc:
+        except (OSError, ValueError, TypeError, RuntimeError, AttributeError) as exc:
             reasons.append(f"{mode}: no usable fresh gated result at {path}: {exc}")
     if make_rc and not reasons and not timing_reasons:
         reasons.append(f"make/setup exited with status {make_rc}")
@@ -71,6 +119,8 @@ def finish(manifest: dict, started_ns: int, make_rc: int) -> int:
         "slurm_job_id": os.environ.get("SLURM_JOB_ID"),
         "completed_at": datetime.now(timezone.utc).isoformat(),
         "results": results, "reasons": all_reasons,
+        "source_audit": str(Path(manifest["run_dir"]) / "source_audit.json"),
+        "validation_receipt": manifest["validation_receipt"],
     }
     destination = Path(manifest["run_dir"]) / "job_result.json"
     temporary = destination.with_suffix(".json.tmp")
@@ -102,8 +152,16 @@ def main() -> int:
                "SPR5 allocation started; loading Quartus 25.3 and running the requested compile. "
                f"Full-compile setup WNS gate: {manifest['min_wns_ns']:.3f} ns.")
         return 0
+    if action == "execute":
+        return execute(manifest)
     if action == "finish":
-        return finish(manifest, int(sys.argv[3]), int(sys.argv[4]))
+        try:
+            return finish(manifest, int(sys.argv[3]), int(sys.argv[4]))
+        finally:
+            try:
+                finish_reservation(Path(manifest["repo"]), manifest["token"])
+            except RuntimeError as exc:
+                print(f"warning: reservation retained for compile-release: {exc}", file=sys.stderr)
     raise ValueError(f"unknown action: {action}")
 
 

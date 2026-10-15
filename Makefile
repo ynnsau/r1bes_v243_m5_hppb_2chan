@@ -2,7 +2,7 @@ PROJECT_DIR ?= hardware_test_design
 PROJECT ?= cxltyp2_ed
 REVISION ?= cxltyp2_ed
 CLOCK_NAME ?= coreclkout_hip
-MIN_WNS ?= -0.900
+MIN_WNS ?= 0
 WORKFLOW_NOTIFY ?= 1
 WORKFLOW_NOTIFY_CMD ?= tools/send_workflow_ping.py
 JOBS ?= 4
@@ -25,15 +25,9 @@ sim-integration-atc:
 sim-atc-directed:
 	$(MAKE) -C wppp_integration_sim sim-atc-directed WORKFLOW_NOTIFY=$(WORKFLOW_NOTIFY) JOBS=$(JOBS)
 
-# Sequential suite invocations prevent recompiling a library used by workers.
+# Sequential suites plus content-bound evidence for asynchronous compilation.
 sim-validate:
-	$(MAKE) test-tools
-	$(MAKE) sim-full
-	$(MAKE) sim-repro
-	$(MAKE) sim-integration-full
-	$(MAKE) sim-integration-stress
-	$(MAKE) sim-integration-atc
-	$(MAKE) sim-atc-directed
+	python3 tools/run_validation.py --jobs $(JOBS) --notify $(WORKFLOW_NOTIFY)
 
 sim-integration-smoke:
 	$(MAKE) -C wppp_integration_sim sim-smoke WORKFLOW_NOTIFY=$(WORKFLOW_NOTIFY) JOBS=$(JOBS)

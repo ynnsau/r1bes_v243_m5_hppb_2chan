@@ -10,6 +10,7 @@ configured core-clock setup-WNS gate.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -25,7 +26,7 @@ from pathlib import Path
 
 DEFAULT_PROJECT = "cxltyp2_ed"
 DEFAULT_CLOCK = "coreclkout_hip"
-DEFAULT_MIN_WNS = -0.900
+DEFAULT_MIN_WNS = 0.0
 FRESHNESS_TOLERANCE_SECONDS = 2.0
 QUARTUS_ERROR_RE = re.compile(r"(?im)^\s*Error(?:\s+\(\d+\))?\s*:")
 NONZERO_ERROR_SUMMARY_RE = re.compile(r"(?im)\bErrors:\s*[1-9][0-9]*\b")
@@ -64,6 +65,8 @@ class CompileResult:
     reasons: list[str]
     log: str
     reports: dict[str, str]
+    report_sources: dict[str, str]
+    report_archive: str
     git_commit: str
     git_status_before: str
     git_status_after: str
@@ -197,6 +200,90 @@ def report_paths(project_dir: Path, revision: str, mode: str) -> dict[str, Path]
     }
 
 
+def evidence_paths(project_dir: Path, revision: str) -> list[Path]:
+    """Select text reports, excluding Quartus databases and programming files."""
+    output_dir = project_dir / "output_files"
+    if not output_dir.is_dir():
+        return []
+    return sorted(
+        path
+        for path in output_dir.iterdir()
+        if path.name.startswith(f"{revision}.")
+        and path.suffix in (".rpt", ".summary")
+        and path.is_file()
+    )
+
+
+def archive_reports(
+    project_dir: Path,
+    revision: str,
+    log_dir: Path,
+    before: dict[str, FileStamp],
+    started_epoch: float,
+    required: dict[str, Path],
+) -> tuple[dict[str, Path], list[str]]:
+    """Archive evidence and return only fresh required reports for classification.
+
+    Stale reports are useful when diagnosing an interrupted flow, but must never
+    supply a passing flow status or WNS. Both categories have durable copies and
+    explicit freshness and SHA256 metadata in report_archive.json.
+    """
+    entries: dict[str, dict[str, object]] = {}
+    archived_required: dict[str, Path] = {}
+    failures: list[str] = []
+    required_names = {path.name: name for name, path in required.items()}
+    for source in evidence_paths(project_dir, revision):
+        stamp = file_stamp(source)
+        fresh = is_fresh(
+            source, before.get(source.name, FileStamp(False, None, None)), started_epoch
+        )
+        destination = log_dir / "reports" / ("fresh" if fresh else "stale") / source.name
+        entry: dict[str, object] = {
+            "source": str(source),
+            "fresh": fresh,
+            "classification_evidence": fresh and source.name in required_names,
+            "source_stamp": asdict(stamp),
+            "required_as": required_names.get(source.name),
+        }
+        entries[source.name] = entry
+        try:
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source, destination)
+            if file_stamp(source) != stamp:
+                raise OSError("source changed while archiving")
+            digest = hashlib.sha256()
+            with destination.open("rb") as handle:
+                for block in iter(lambda: handle.read(1024 * 1024), b""):
+                    digest.update(block)
+            entry.update(
+                {"archived": str(destination), "sha256": digest.hexdigest(), "size": destination.stat().st_size}
+            )
+            if fresh and source.name in required_names:
+                archived_required[required_names[source.name]] = destination
+        except OSError as exc:
+            entry["classification_evidence"] = False
+            entry["archive_error"] = str(exc)
+            failures.append(f"could not archive report {source}: {exc}")
+            # A partial copy is not evidence. Leave its error in the manifest.
+            try:
+                destination.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+    write_json(
+        log_dir / "report_archive.json",
+        {
+            "schema_version": 1,
+            "reports": entries,
+            "missing_required": {
+                name: str(path) for name, path in required.items() if not path.is_file()
+            },
+            "archive_errors": failures,
+        },
+    )
+    return archived_required, failures
+
+
 def executable_path(name: str) -> str | None:
     if Path(name).is_file():
         return str(Path(name).resolve())
@@ -237,6 +324,7 @@ def stream_command(command: list[str], cwd: Path, log_path: Path) -> int:
                     sys.stdout.write(line)
                     sys.stdout.flush()
                     handle.write(line)
+                    handle.flush()
         except KeyboardInterrupt:
             proc.terminate()
             proc.wait()
@@ -338,143 +426,178 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(plan, indent=2, sort_keys=True))
             return 0
 
-        log_dir = args.log_dir.resolve()
-        if log_dir.exists() and any(log_dir.iterdir()):
-            raise QuartusRunError(f"refusing nonempty log directory: {log_dir}")
-        log_dir.mkdir(parents=True, exist_ok=True)
-        started_at = utc_now()
-        started_epoch = time.time()
-        started_monotonic = time.monotonic()
-        stamps = {name: file_stamp(path) for name, path in reports.items()}
-        status_before = git_text(repo_root, "status", "--short") or "clean"
-        plan.update(
-            {
-                "started_at": started_at,
-                "log_dir": str(log_dir),
-                "git_commit": git_text(repo_root, "rev-parse", "HEAD"),
-                "git_status_before": status_before,
-                "report_stamps_before": {
-                    name: asdict(stamp) for name, stamp in stamps.items()
-                },
-            }
-        )
-        write_json(log_dir / "plan.json", plan)
-        run_log = log_dir / "quartus.log"
-        if args.notify:
-            send_notification(
-                args.notify_tool.resolve(),
-                "compile-start",
-                "mid",
-                args.mode,
-                "START",
-                run_log,
-                "Starting local Quartus flow: " + shlex.join(command),
-            )
+        # Import locally so --dry-run remains read-only and the runner also
+        # supports direct file loading by downstream test harnesses.
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from workflow_guard import quartus_lock
 
-        returncode = stream_command(command, project_dir, run_log)
-        reasons: list[str] = []
-        fresh = {
-            name: is_fresh(path, stamps[name], started_epoch)
-            for name, path in reports.items()
-        }
-        for name, path in reports.items():
-            if not path.is_file():
-                reasons.append(f"missing required {name} report: {path}")
-            elif not fresh[name]:
-                reasons.append(f"required {name} report is stale: {path}")
-
-        report_text = {name: read_text(path) for name, path in reports.items()}
-        log_text = read_text(run_log)
-        if returncode != 0:
-            reasons.append(f"Quartus exited with status {returncode}")
-        if contains_quartus_error(log_text, *report_text.values()):
-            reasons.append("Quartus error marker found")
-
-        flow_status: str | None = None
-        setup_wns: float | None = None
-        setup_tns: float | None = None
-        timing_gate_failed = False
-        if args.mode == "full":
-            flow_status = parse_flow_status(reports["flow"])
-            if flow_status is None:
-                reasons.append("flow status is missing")
-            elif "successful" not in flow_status.lower():
-                reasons.append(f"flow status is {flow_status}")
-            setup_wns, setup_tns = parse_setup_timing(reports["sta"], args.clock_name)
-            if setup_wns is None:
-                reasons.append(f"setup WNS for {args.clock_name} is missing")
-            elif setup_wns < args.min_wns:
-                timing_gate_failed = True
-                reasons.append(
-                    f"setup WNS {setup_wns:.3f} ns is below {args.min_wns:.3f} ns"
-                )
-
-        if reasons:
-            status = (
-                "timing_fail"
-                if timing_gate_failed and len(reasons) == 1
-                else "compile_fail"
-            )
-        else:
-            status = "pass"
-        result = CompileResult(
-            schema_version=1,
-            mode=args.mode,
-            status=status,
-            returncode=returncode,
-            started_at=started_at,
-            completed_at=utc_now(),
-            duration_seconds=round(time.monotonic() - started_monotonic, 3),
-            command=command,
-            quartus_version=version,
-            project_dir=str(project_dir),
-            project=args.project,
-            revision=args.revision,
-            clock_name=args.clock_name,
-            min_wns_ns=args.min_wns if args.mode == "full" else None,
-            setup_wns_ns=setup_wns,
-            setup_tns_ns=setup_tns,
-            flow_status=flow_status,
-            reasons=reasons,
-            log=str(run_log),
-            reports={name: str(path) for name, path in reports.items()},
-            git_commit=git_text(repo_root, "rev-parse", "HEAD"),
-            git_status_before=status_before,
-            git_status_after=git_text(repo_root, "status", "--short") or "clean",
-        )
-        write_json(log_dir / "result.json", asdict(result))
-
-        if status == "pass":
-            detail = f"Quartus {args.mode} passed."
-            if setup_wns is not None:
-                detail += f" {args.clock_name} WNS={setup_wns:.3f} ns."
-            print(detail)
-        else:
-            print(f"Quartus {args.mode} failed classification:", file=sys.stderr)
-            for reason in reasons:
-                print(f"  - {reason}", file=sys.stderr)
-        print(f"Result: {log_dir / 'result.json'}")
-
-        if args.notify:
-            if status == "pass":
-                event, priority = "compile-finish", "mid"
-            elif status == "timing_fail":
-                event, priority = "timing-error", "high"
-            else:
-                event, priority = "compile-error", "high"
-            send_notification(
-                args.notify_tool.resolve(),
-                event,
-                priority,
-                args.mode,
-                status.upper(),
-                run_log,
-                detail if status == "pass" else " | ".join(reasons),
-            )
-        return 0 if status == "pass" else 1
-    except (OSError, QuartusRunError, ValueError) as exc:
+        with quartus_lock(repo_root):
+            return execute_run(args, project_dir, command, reports, repo_root, version, plan)
+    except (OSError, RuntimeError, ValueError) as exc:
         print(f"run_quartus.py: {exc}", file=sys.stderr)
         return 2
+
+
+def execute_run(
+    args: argparse.Namespace,
+    project_dir: Path,
+    command: list[str],
+    reports: dict[str, Path],
+    repo_root: Path,
+    version: str,
+    plan: dict[str, object],
+) -> int:
+    """Run with the worktree lock held through evidence archival."""
+    log_dir = args.log_dir.resolve()
+    if log_dir.exists() and any(log_dir.iterdir()):
+        raise QuartusRunError(f"refusing nonempty log directory: {log_dir}")
+    log_dir.mkdir(parents=True, exist_ok=True)
+    started_at = utc_now()
+    started_epoch = time.time()
+    started_monotonic = time.monotonic()
+    stamps = {name: file_stamp(path) for name, path in reports.items()}
+    evidence_stamps = {
+        path.name: file_stamp(path) for path in evidence_paths(project_dir, args.revision)
+    }
+    status_before = git_text(repo_root, "status", "--short") or "clean"
+    plan.update(
+        {
+            "started_at": started_at,
+            "log_dir": str(log_dir),
+            "git_commit": git_text(repo_root, "rev-parse", "HEAD"),
+            "git_status_before": status_before,
+            "report_stamps_before": {
+                name: asdict(stamp) for name, stamp in stamps.items()
+            },
+            "evidence_stamps_before": {
+                name: asdict(stamp) for name, stamp in evidence_stamps.items()
+            },
+        }
+    )
+    write_json(log_dir / "plan.json", plan)
+    run_log = log_dir / "quartus.log"
+    if args.notify:
+        send_notification(
+            args.notify_tool.resolve(),
+            "compile-start",
+            "mid",
+            args.mode,
+            "START",
+            run_log,
+            "Starting local Quartus flow: " + shlex.join(command),
+        )
+
+    returncode = stream_command(command, project_dir, run_log)
+    reasons: list[str] = []
+    fresh = {
+        name: is_fresh(path, stamps[name], started_epoch)
+        for name, path in reports.items()
+    }
+    for name, path in reports.items():
+        if not path.is_file():
+            reasons.append(f"missing required {name} report: {path}")
+        elif not fresh[name]:
+            reasons.append(f"required {name} report is stale: {path}")
+
+    try:
+        archived_reports, archive_errors = archive_reports(
+            project_dir, args.revision, log_dir, evidence_stamps, started_epoch, reports
+        )
+    except OSError as exc:
+        archived_reports, archive_errors = {}, [f"report archival failed: {exc}"]
+    reasons.extend(archive_errors)
+    report_text = {name: read_text(path) for name, path in archived_reports.items()}
+    log_text = read_text(run_log)
+    if returncode != 0:
+        reasons.append(f"Quartus exited with status {returncode}")
+    if contains_quartus_error(log_text, *report_text.values()):
+        reasons.append("Quartus error marker found")
+
+    flow_status: str | None = None
+    setup_wns: float | None = None
+    setup_tns: float | None = None
+    timing_gate_failed = False
+    if args.mode == "full":
+        flow_status = parse_flow_status(archived_reports["flow"]) if "flow" in archived_reports else None
+        if flow_status is None:
+            reasons.append("flow status is missing")
+        elif "successful" not in flow_status.lower():
+            reasons.append(f"flow status is {flow_status}")
+        if "sta" in archived_reports:
+            setup_wns, setup_tns = parse_setup_timing(archived_reports["sta"], args.clock_name)
+        if setup_wns is None:
+            reasons.append(f"setup WNS for {args.clock_name} is missing")
+        elif setup_wns < args.min_wns:
+            timing_gate_failed = True
+            reasons.append(
+                f"setup WNS {setup_wns:.3f} ns is below {args.min_wns:.3f} ns"
+            )
+
+    if reasons:
+        status = (
+            "timing_fail"
+            if timing_gate_failed and len(reasons) == 1
+            else "compile_fail"
+        )
+    else:
+        status = "pass"
+    result = CompileResult(
+        schema_version=1,
+        mode=args.mode,
+        status=status,
+        returncode=returncode,
+        started_at=started_at,
+        completed_at=utc_now(),
+        duration_seconds=round(time.monotonic() - started_monotonic, 3),
+        command=command,
+        quartus_version=version,
+        project_dir=str(project_dir),
+        project=args.project,
+        revision=args.revision,
+        clock_name=args.clock_name,
+        min_wns_ns=args.min_wns if args.mode == "full" else None,
+        setup_wns_ns=setup_wns,
+        setup_tns_ns=setup_tns,
+        flow_status=flow_status,
+        reasons=reasons,
+        log=str(run_log),
+        reports={name: str(path) for name, path in archived_reports.items()},
+        report_sources={name: str(path) for name, path in reports.items()},
+        report_archive=str(log_dir / "report_archive.json"),
+        git_commit=git_text(repo_root, "rev-parse", "HEAD"),
+        git_status_before=status_before,
+        git_status_after=git_text(repo_root, "status", "--short") or "clean",
+    )
+    write_json(log_dir / "result.json", asdict(result))
+
+    if status == "pass":
+        detail = f"Quartus {args.mode} passed."
+        if setup_wns is not None:
+            detail += f" {args.clock_name} WNS={setup_wns:.3f} ns."
+        print(detail)
+    else:
+        print(f"Quartus {args.mode} failed classification:", file=sys.stderr)
+        for reason in reasons:
+            print(f"  - {reason}", file=sys.stderr)
+    print(f"Result: {log_dir / 'result.json'}")
+
+    if args.notify:
+        if status == "pass":
+            event, priority = "compile-finish", "mid"
+        elif status == "timing_fail":
+            event, priority = "timing-error", "high"
+        else:
+            event, priority = "compile-error", "high"
+        send_notification(
+            args.notify_tool.resolve(),
+            event,
+            priority,
+            args.mode,
+            status.upper(),
+            run_log,
+            detail if status == "pass" else " | ".join(reasons),
+        )
+    return 0 if status == "pass" else 1
 
 
 if __name__ == "__main__":

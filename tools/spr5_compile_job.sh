@@ -52,12 +52,6 @@ module purge
 module load quartus/25.3
 cd "$wppp_repo"
 
-# JSON preserves each make argument exactly, including spaces and punctuation.
-python3 - "$wppp_manifest" <<'PY'
-import json
-import subprocess
-import sys
-from pathlib import Path
-manifest = json.loads(Path(sys.argv[1]).read_text())
-raise SystemExit(subprocess.run(["make", *manifest["make_args"]], cwd=manifest["repo"], check=False).returncode)
-PY
+# Hold the shared OS lock, verify simulation/source identity, run exact JSON
+# arguments, and verify source bytes again before the terminal notification.
+python3 "$wppp_repo/tools/spr5_compile_result.py" execute "$wppp_manifest"

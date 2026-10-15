@@ -6,6 +6,36 @@ in the relevant simulation README.
 
 ## 2026-10-15
 
+Issue: make the SPR5 workflow reproducible and recoverable
+
+Source baseline: `2165fd8` (`codex/wppp-atc-ready`), which records the validated
+ATC implementation and formerly untracked setup/test files. This branch is
+now available in the main workspace; the earlier compile worktree is preserved.
+
+1. Added a complete `sim-validate` receipt tied to before/after source-content
+   manifests. Compile submission requires matching successful evidence and
+   archives the tested receipt, source manifest, and exact source bytes.
+2. Added queued-job reservations and shared OS locking across submission,
+   compilation, direct Quartus runs, and IP restoration. Start/end source
+   audits reject edits, additions, deletions, or mode changes. Bounded status
+   and release commands fail closed when scheduler state is unknown.
+3. Archived each run's fresh and stale reports separately with SHA256 hashes.
+   Only fresh archived reports can establish a passing flow or measured WNS;
+   archival failure is a failed run. Live Quartus logs now flush each line.
+4. Added a read-only IP preparation plan and resource/version-checked Slurm
+   restoration command. Real restoration in job 239099 passed all 29 IP/QIP
+   assignments. Eighty generated metadata changes were archived and restored;
+   required synthesis outputs remain local and ignored.
+5. Unified the default setup WNS gate at zero across Make, the direct runner,
+   and Slurm submission. Compilation still hands back immediately and owns
+   its terminal pings; no PFG, publication, or board procedure was added.
+6. Rewrote the ordered setup/recovery runbook and reconciled simulator,
+   ATC-coverage, validation-gate, and log-directory instructions. Documented
+   new-flush acknowledgement before accepting a completed CSR status level.
+
+Setup evidence: `logs/workflow_gap_fill_20261015/`. Full validation receipts
+are under `logs/validation/`; they identify the exact tested source contents.
+
 Issue: validate the fixed-offset CMD-P translation-cache emulator on SPR5
 
 Source baseline: `origin/wppp_atc` at `b92f049`.
