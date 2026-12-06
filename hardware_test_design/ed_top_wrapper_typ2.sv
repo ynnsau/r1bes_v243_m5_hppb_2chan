@@ -2185,7 +2185,7 @@ axi_arbiter #(.ARB_BIT_POS(10)) axi_arbiter_hppb1
 // admission or cache contents.
 wppp_translation_stage #(
     .LEGACY_DIRECT_MODE(1'b0),
-    .CACHE_BANKS(4),
+    .CACHE_BANKS(2),
     .CACHE_SETS(16384),
     .CACHE_WAYS(8),
     .TRANSLATION_LATENCY(440),

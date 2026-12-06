@@ -1,5 +1,5 @@
 `timescale 1ns/1ps
-// Focused tests use the production cache/FIFO IP, full 4x16384x8 geometry,
+// Focused tests use the production cache/FIFO IP, full 2x16384x8 geometry,
 // and public translation-stage ports. Hierarchical observations only establish
 // that an externally driven corner case was reached; no DUT state is forced.
 module wppp_atc_directed_tb #(
@@ -100,7 +100,7 @@ module wppp_atc_directed_tb #(
         // Repeat a cold page so lookup reaches the cache in its fill cycle.
         // Same-set fill arbitration must stall the lookup and then report hit.
         send_hint(64'h60000000,1);
-        cycles(TEST_LATENCY);
+        cycles(TEST_LATENCY+2);
         send_hint(64'h60000000,1);
         cycles(40);
         check(fill_lookup_stalls>=2, "simultaneous same-set fill/lookup was not arbitrated");
@@ -176,19 +176,19 @@ module wppp_atc_directed_tb #(
         check(stats[4]==9 && stats[3]==9,"MSHR capacity must recover after fill");
     endtask
     task automatic replacement;
-        // VA bits[27:14] and[13:12] remain constant; bits>=28 change tag.
+        // The highest bank/row is shared; toggling VA[27] changes only the tag.
         for(int i=0;i<9;i++) begin
-            send_hint(64'h20000000+(64'(i)<<28),1); settle();
+            send_hint(64'h27fff000+(64'(i)<<27),1); settle();
         end
-        for(int i=1;i<9;i++) send_hint(64'h20000000+(64'(i)<<28),1);
+        for(int i=1;i<9;i++) send_hint(64'h27fff000+(64'(i)<<27),1);
         cycles(100);
         check(emissions==8,"eight newest same-set translations must remain resident");
-        for(int i=1;i<9;i++) expect_fragment(i-1,64'h10000000+(64'(i)<<28),1);
-        send_hint(64'h20000000,1); cycles(30);
+        for(int i=1;i<9;i++) expect_fragment(i-1,64'h17fff000+(64'(i)<<27),1);
+        send_hint(64'h27fff000,1); cycles(30);
         check(stats[1]==10 && emissions==8,"round-robin must evict first of nine tags");
-        settle(); send_hint(64'h30000000,1); send_hint(64'h20000000,1); cycles(40);
+        settle(); send_hint(64'h2ffff000,1); send_hint(64'h27fff000,1); cycles(40);
         check(stats[1]==11 && emissions==9,"reinsertion must advance round-robin pointer");
-        expect_fragment(8,64'h10000000,1);
+        expect_fragment(8,64'h17fff000,1);
         // Neighboring bank and the highest supported VPN tag bit remain distinct.
         send_hint(64'h20001000,1); send_hint(64'h0000800020001000,1); settle();
         send_hint(64'h20001000,1,1); send_hint(64'h0000800020001000,1,1); cycles(40);
@@ -255,14 +255,14 @@ module wppp_atc_directed_tb #(
     task automatic fill_phases;
         logic [63:0] va, before_fill, before_unique;
         int before_emissions;
-        for(int phase=-3;phase<=3;phase++) begin
-            va=64'h70000000+(64'(phase+3)<<12);
+        for(int phase=-5;phase<=3;phase++) begin
+            va=64'h70000000+(64'(phase+5)<<12);
             before_fill=stats[4]; before_unique=stats[3]; before_emissions=emissions;
             send_hint(va,1);
-            // The initial lookup needs two cycles between cache acceptance and
+            // The initial lookup needs four cycles between cache acceptance and
             // miss classification. Offset the second hint to place its cache
             // request immediately before, during, or after the delayed fill.
-            cycles(TEST_LATENCY+phase);
+            cycles(TEST_LATENCY+2+phase);
             send_hint(va,1);
             settle();
             $display("WPPP_ATC_FILL_PHASE: offset=%0d unique=%0d fills=%0d emitted=%0d",
@@ -282,6 +282,42 @@ module wppp_atc_directed_tb #(
             expect_fragment(before_emissions,va-translation_offset,1);
         end
     endtask
+    task automatic hit_latency;
+        int before_flush;
+        logic [63:0] va;
+        // Distinct payloads, alternating engines, and all bank-select values.
+        for (int i = 0; i < 4; i++)
+            send_hint(64'h21000040 + (i << 12), 2);
+        settle();
+        for (int i = 0; i < 4; i++) begin
+            va = 64'h21000040 + (i << 12);
+            send_hint(va, 2, i[0]);
+            do @(posedge clk); while (!(dut.TRANSLATED.cache_lookup_valid &&
+                                        dut.TRANSLATED.cache_lookup_ready));
+            // Sample handshakes at rising edges, before nonblocking updates.
+            for (int edge_offset = 0; edge_offset < 5; edge_offset++) begin
+                check(!out_valid, "engine accepted the warm lookup before N+5");
+                @(posedge clk);
+            end
+            check(out_valid && out_sel == i[0] && out_address == va-translation_offset &&
+                  out_count == 2, "wrong or missing engine transfer at N+5");
+        end
+        cycles(2);
+        check(emissions == 4, "warm lookups must emit exactly once");
+        $display("WPPP_ATC_HIT_LATENCY: accepted lookup to ready engine = 5 cycles");
+        // Cancel an in-flight hit at each new response boundary, before it emits.
+        for (int age = 2; age <= 4; age++) begin
+            send_hint(va, 1); settle(); // rewarm after the previous flush
+            before_flush = emissions;
+            send_hint(va, 1);
+            do @(posedge clk); while (!(dut.TRANSLATED.cache_lookup_valid &&
+                                        dut.TRANSLATED.cache_lookup_ready));
+            repeat (age - 1) @(posedge clk);
+            flush_cache();
+            check(emissions == before_flush, "flush leaked a pipelined response");
+        end
+    endtask
+
     task automatic ready_race;
         send_hint(64'h20000000,1); settle();
         send_hint(64'h20000000,1);
@@ -426,6 +462,7 @@ module wppp_atc_directed_tb #(
         else if($test$plusargs("RUN_ATC_RANGE")) test_name="RUN_ATC_RANGE";
         else if($test$plusargs("RUN_ATC_FLUSH")) test_name="RUN_ATC_FLUSH";
         else if($test$plusargs("RUN_ATC_FILL_PHASES")) test_name="RUN_ATC_FILL_PHASES";
+        else if($test$plusargs("RUN_ATC_HIT_LATENCY")) test_name="RUN_ATC_HIT_LATENCY";
         else if($test$plusargs("RUN_ATC_READY_RACE")) test_name="RUN_ATC_READY_RACE";
         else if($test$plusargs("RUN_ATC_PRESSURE")) test_name="RUN_ATC_PRESSURE";
         else if($test$plusargs("RUN_ATC_STATS_CDC")) test_name="RUN_ATC_STATS_CDC";
@@ -434,6 +471,7 @@ module wppp_atc_directed_tb #(
         initialize();
         case(test_name)
             "RUN_ATC_PAGES":pages(); "RUN_ATC_MAX_HINT":max_hint();
+            "RUN_ATC_HIT_LATENCY":hit_latency();
             "RUN_ATC_MSHR":mshr(); "RUN_ATC_REPLACEMENT":replacement();
             "RUN_ATC_RANGE":range_checks(); "RUN_ATC_FLUSH":flush_checks();
             "RUN_ATC_FILL_PHASES":fill_phases(); "RUN_ATC_READY_RACE":ready_race(); "RUN_ATC_PRESSURE":pressure(); "RUN_ATC_STATS_CDC":stats_cdc_checks();

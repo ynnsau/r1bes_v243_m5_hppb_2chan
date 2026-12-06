@@ -1,6 +1,6 @@
 module wppp_translation_stage #(
     parameter bit LEGACY_DIRECT_MODE = 1'b0,
-    parameter int CACHE_BANKS = 4,
+    parameter int CACHE_BANKS = 2,
     parameter int CACHE_SETS = 16384,
     parameter int CACHE_WAYS = 8,
     // At 400 MHz, 440 cycles emulate a 1.1 us translation service. The
@@ -127,9 +127,7 @@ module wppp_translation_stage #(
             logic [MSHR_WAY_W-1:0] mshr_free_way;
             logic [MSHR_COUNT_W-1:0] mshr_occupancy;
             logic [MSHR_COUNT_W-1:0] mshr_highwater;
-            logic pending_fill_valid;
-            logic [VPN_WIDTH-1:0] pending_fill_vpn;
-            logic pending_fill_match;
+            logic lookup_saw_matching_fill;
 
             logic timer_valid [TRANSLATION_LATENCY];
             logic [MSHR_SET_W-1:0] timer_set [TRANSLATION_LATENCY];
@@ -269,13 +267,6 @@ module wppp_translation_stage #(
 
             assign mshr_match = |mshr_match_vec;
             assign mshr_free = |mshr_free_vec;
-            // The cache accepts a fill one cycle before committing its RAM
-            // write. A lookup already in flight can still return the old row
-            // during that interval, after the MSHR was released. Coalesce that
-            // response with the pending fill rather than insert a duplicate
-            // entry into another way of the same set.
-            assign pending_fill_match = pending_fill_valid &&
-                (pending_fill_vpn == fragment_vpn);
             assign timer_due_valid = timer_valid[timer_ptr] &&
                 !cache_flush_busy;
             assign cache_insert_valid = timer_due_valid;
@@ -288,18 +279,18 @@ module wppp_translation_stage #(
             assign timer_slot_available =
                 !timer_valid[timer_ptr] || mshr_release_event;
             assign coalesce_event = miss_event &&
-                translation_subtract_valid && (mshr_match || pending_fill_match);
+                translation_subtract_valid && (mshr_match || lookup_saw_matching_fill);
             assign mshr_allocate_event = miss_event &&
-                translation_subtract_valid && !mshr_match && !pending_fill_match &&
+                translation_subtract_valid && !mshr_match && !lookup_saw_matching_fill &&
                 mshr_free && timer_slot_available;
             assign mshr_drop_event =
                 miss_event && translation_subtract_valid &&
-                !mshr_match && !pending_fill_match && !mshr_free;
+                !mshr_match && !lookup_saw_matching_fill && !mshr_free;
             // The wheel has one slot per service cycle.  A collision means
             // finite timer capacity was exhausted; the miss is counted and
             // discarded without allocating an unreachable MSHR entry.
             assign timer_drop_event = miss_event &&
-                translation_subtract_valid && !mshr_match && !pending_fill_match &&
+                translation_subtract_valid && !mshr_match && !lookup_saw_matching_fill &&
                 mshr_free && !timer_slot_available;
 
             assign translation_subtract_valid =
@@ -395,8 +386,7 @@ module wppp_translation_stage #(
                     flush_complete <= 1'b0;
                     mshr_occupancy <= '0;
                     mshr_highwater <= '0;
-                    pending_fill_valid <= 1'b0;
-                    pending_fill_vpn <= '0;
+                    lookup_saw_matching_fill <= 1'b0;
 
                     hit_count <= '0;
                     miss_count <= '0;
@@ -439,7 +429,7 @@ module wppp_translation_stage #(
                         hint_fifo_full_d <= 1'b0;
                         timer_full_d <= 1'b0;
                         timer_ptr <= '0;
-                        pending_fill_valid <= 1'b0;
+                        lookup_saw_matching_fill <= 1'b0;
 
                         if (flush_req_i && !cache_flush_busy) begin
                             flush_hint_drop_count <= flush_hint_drop_count +
@@ -473,10 +463,13 @@ module wppp_translation_stage #(
                         end
                     end else begin
                         aux_flush_index <= '0;
-                        pending_fill_valid <= mshr_release_event;
-                        if (mshr_release_event) begin
-                            pending_fill_vpn <= cache_insert_vpn;
-                        end
+                        // A fill can retire its MSHR after this lookup sampled
+                        // OLD_DATA. Remember it until this fragment retires,
+                        // even if other VPNs finish in the intervening cycles.
+                        if (hint_state != HINT_LOOKUP_WAIT)
+                            lookup_saw_matching_fill <= 1'b0;
+                        else if (mshr_release_event && cache_insert_vpn == fragment_vpn)
+                            lookup_saw_matching_fill <= 1'b1;
                         hint_fifo_full_d <= hint_fifo_full;
                         timer_full_d <= timer_valid[timer_ptr] &&
                             !mshr_release_event;

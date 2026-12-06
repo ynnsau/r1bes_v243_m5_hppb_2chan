@@ -1,7 +1,7 @@
 module wppp_translation_cache_bank #(
     parameter int SETS = 16384,
     parameter int WAYS = 8,
-    parameter int TAG_WIDTH = 20,
+    parameter int TAG_WIDTH = 21,
     parameter int PPN_WIDTH = 40,
     parameter int INDEX_WIDTH = $clog2(SETS),
     parameter int WAY_WIDTH = $clog2(WAYS)
@@ -69,21 +69,26 @@ module wppp_translation_cache_bank #(
         (insert_valid && (insert_index == lookup_index)) ||
         (insert_pipe_valid && (insert_pipe_index == lookup_index));
     assign insert_commit = insert_pipe_valid && !flush_active;
-    assign lookup_rsp_valid = lookup_valid_d2;
-    assign lookup_rsp_hit = |hit_vec;
+    // N+2: register the tag comparison and the PPN from the same RAM row.
+    // Preserve the existing highest-matching-way priority in the next stage.
+    logic [PPN_WIDTH-1:0] way_ppn [WAYS];
+    always_ff @(posedge clk) begin
+        lookup_rsp_valid <= rst_n && !flush_active && lookup_valid_d2;
+        if (lookup_valid_d2) begin
+            for (int way = 0; way < WAYS; way++) begin
+                hit_vec[way] <= bram_q[way * ENTRY_WIDTH + VALID_BIT] &&
+                    (bram_q[way * ENTRY_WIDTH + PPN_WIDTH +: TAG_WIDTH] == lookup_tag_d2);
+                way_ppn[way] <= bram_q[way * ENTRY_WIDTH +: PPN_WIDTH];
+            end
+        end
+    end
 
+    assign lookup_rsp_hit = |hit_vec;
     always_comb begin
-        hit_vec = '0;
         lookup_rsp_ppn = '0;
         for (int way = 0; way < WAYS; way++) begin
-            hit_vec[way] = lookup_valid_d2 &&
-                bram_q[(way * ENTRY_WIDTH) + VALID_BIT] &&
-                (bram_q[(way * ENTRY_WIDTH) + PPN_WIDTH +: TAG_WIDTH] ==
-                 lookup_tag_d2);
-            if (hit_vec[way]) begin
-                lookup_rsp_ppn =
-                    bram_q[(way * ENTRY_WIDTH) +: PPN_WIDTH];
-            end
+            if (hit_vec[way])
+                lookup_rsp_ppn = way_ppn[way];
         end
     end
 

@@ -1,5 +1,5 @@
 module wppp_translation_cache #(
-    parameter int BANKS = 4,
+    parameter int BANKS = 2,
     parameter int SETS = 16384,
     parameter int WAYS = 8,
     parameter int VPN_WIDTH = 36,
@@ -64,9 +64,6 @@ module wppp_translation_cache #(
     always_comb begin
         bank_lookup_valid = '0;
         bank_insert_valid = '0;
-        lookup_rsp_valid = 1'b0;
-        lookup_rsp_hit = 1'b0;
-        lookup_rsp_ppn = '0;
 
         if (lookup_valid && lookup_ready) begin
             bank_lookup_valid[lookup_bank] = 1'b1;
@@ -75,11 +72,19 @@ module wppp_translation_cache #(
             bank_insert_valid[insert_bank] = 1'b1;
         end
 
-        for (int bank = 0; bank < BANKS; bank++) begin
-            if (bank_rsp_valid[bank]) begin
-                lookup_rsp_valid = 1'b1;
-                lookup_rsp_hit = bank_rsp_hit[bank];
-                lookup_rsp_ppn = bank_rsp_ppn[bank];
+    end
+
+    // N+3: register the selected bank response before PA range checking.
+    always_ff @(posedge clk) begin
+        if (!rst_n || flush_req || flush_busy) begin
+            lookup_rsp_valid <= 1'b0;
+        end else begin
+            lookup_rsp_valid <= |bank_rsp_valid;
+            for (int bank = 0; bank < BANKS; bank++) begin
+                if (bank_rsp_valid[bank]) begin
+                    lookup_rsp_hit <= bank_rsp_hit[bank];
+                    lookup_rsp_ppn <= bank_rsp_ppn[bank];
+                end
             end
         end
     end

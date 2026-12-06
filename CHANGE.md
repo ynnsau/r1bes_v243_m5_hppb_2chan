@@ -4,6 +4,15 @@ Reverse-chronological outcomes for WPPP source, verification, and workflow
 changes. Open issue state belongs in `BUG.md`; detailed test contracts belong
 in the relevant simulation README.
 
+## 2026-12-06
+
+WPPP ATC 1 GiB timing experiment. This variant uses two banks of 16,384
+sets and eight ways. Both 1 GiB variants use the same two new response stages.
+An outstanding lookup remembers a matching fill across both stages. The
+directed regression checks five cycles from an accepted warm lookup to the
+engine, flush cancellation, and same-set replacement across VA bit 27.
+Compare the two final SPR5 fits at the same 400 MHz constraint.
+
 ## 2026-10-15
 
 Issue: make the SPR5 workflow reproducible and recoverable

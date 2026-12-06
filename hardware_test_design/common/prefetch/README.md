@@ -10,7 +10,7 @@ v2 WPPP read/push pipeline.
 wppp_hint_snoop                 (48/16 CMD-P hint decode and one-line ingress buffer)
 wppp_translation_stage         (FIFO, page splitter, MSHR, delay, PA guard)
   +-- fifo_81b_32d             (81-bit decoded-hint FIFO, depth 32)
-  +-- wppp_translation_cache   (4 banks x 16K sets x 8 ways)
+  +-- wppp_translation_cache   (2 banks x 16K sets x 8 ways)
         +-- 4 x wppp_translation_cache_bank
               +-- bram_b512_d16384 (one 512-bit x 16K RAM per bank)
   |
@@ -46,7 +46,7 @@ migration state has no connection to WPPP hint lookup or cache insertion.
   up each VPN, models miss service with a 32-set/8-way MSHR and 440-cycle
   translation-service timer, applies the translated-PA range guard, and holds each accepted
   fragment until its selected engine FIFO is ready.
-- `wppp_translation_cache*.sv`: implement the banked 2 GiB-coverage cache.
+- `wppp_translation_cache*.sv`: implement the banked 1 GiB-coverage cache.
   Each bank uses one generated 512-bit by 16,384-entry RAM, with eight 64-bit
   ways packed into a row and byte enables selecting one way per insertion. A
   row sweep clears one set in every bank per cycle at POR and CSR flush; there
@@ -137,18 +137,19 @@ The production 64-bit software hint record is:
 
 ## Cache, Miss, and Flush Behavior
 
-- Geometry is four banks, 16,384 sets per bank, and eight 64-bit ways per set:
-  524,288 cached 4 KiB translations, representing 2 GiB of virtual coverage.
-- VA `[13:12]` selects the bank, VA `[27:14]` selects the set, and VA `[47:28]`
-  is the 20-bit tag. Entries contain a 40-bit PPN for 52-bit PA reconstruction.
+- Geometry is two banks, 16,384 sets per bank, and eight 64-bit ways per set:
+  262,144 cached 4 KiB translations, representing 1 GiB of virtual coverage.
+- VA `[12]` selects the bank, VA `[26:13]` selects the set, and VA `[47:27]`
+  is the 21-bit tag. Entries contain a 40-bit PPN for 52-bit PA reconstruction.
   Replacement is round-robin independently for every bank/set.
 - Replacement-pointer RAM uses local `no_rw_check`: a same-set insertion
   bypasses the colliding RAM read with the updated pointer, and flush disables
   insertion reads. This permits MLAB inference without changing replacement
   ordering.
 - The cache RAM registers both read address and output. Lookup tag and valid
-  travel through a matching two-edge pipeline; the translation stage remains
-  in `HINT_LOOKUP_WAIT` until that aligned response arrives.
+  stay aligned with the RAM. After lookup acceptance at N the bank registers
+  hit bits and candidate PPNs at N+2. The cache registers its selected response
+  at N+3 and the FSM checks the range at N+4. A ready engine accepts at N+5.
 - Every absent lookup increments the miss counter. The first miss for a VPN
   allocates one of 256 MSHR entries and one translation timer slot. Further
   misses matching that in-flight VPN increment the coalesced counter. Every
@@ -161,8 +162,8 @@ The production 64-bit software hint record is:
   acceptance. The RAM write commits one cycle later. The timer supports
   non-power-of-two lengths and preserves a new allocation when the old slot
   is released in the same cycle. Flush clears every timer slot.
-- The accepted fill's VPN remains a coalescing candidate through RAM commit,
-  covering lookups that read the old row before the insertion became visible.
+- An outstanding lookup remembers a matching fill through response classification,
+  covering the interval between its RAM read and retirement.
   This prevents duplicate admission after its MSHR was released.
 - `PA = VA - csr_wppp_translation_offset`. The offset must fit in 52 bits and
   be page aligned. Misalignment, excessive width, and subtraction underflow
@@ -213,7 +214,7 @@ requester, arbitrary page-mapping backend, or downstream completion drain.
 Software must use stable, read-only, uniformly offset mappings while any push
 is outstanding. A cache flush alone does not make remapping or writes safe.
 The configured hint region remains one 4 KiB page. Cache banks share one
-active-fragment FSM; four banks do not imply four concurrent lookup lanes.
+active-fragment FSM and process one lookup at a time.
 
 ## Regression Compatibility and Coverage Gap
 

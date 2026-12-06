@@ -29,7 +29,7 @@ a software-visible buffer.
 | --- | --- | --- |
 | Hint snoop | `common/prefetch/wppp_hint_snoop.sv`, instantiated by `common/afu/afu_top.sv` | On a channel-0 write-address match within the configured 4 KiB hint page, captures one 512-bit line, emits eight decoded slots, and counts an overlapping line write as a drop. |
 | Translation front end | `common/prefetch/wppp_translation_stage.sv` | Queues valid hints, splits at 4 KiB, coalesces misses for 440-cycle service, checks translated PA fragments, and holds a hit until the selected engine FIFO is ready. |
-| Translation cache | `common/prefetch/wppp_translation_cache*.sv` | Four banks x 16K sets x eight ways, per-set RR, generated RAM, and a 16K-cycle POR/CSR row sweep. HPPB is disconnected. |
+| Translation cache | `common/prefetch/wppp_translation_cache*.sv` | Two banks x 16K sets x eight ways, per-set RR, generated RAM, and a 16K-cycle POR/CSR row sweep. HPPB is disconnected. |
 | Top integration | `ed_top_wrapper_typ2.sv` | Selects production 48/16 translation mode; enables WPPP with `csr_prefetch_interval[31]`; arbitrates the two engines with HPPB only at the final AXI layer. |
 | Read issue | `common/prefetch/wppp_hb_req.sv` | Queues packed hints, transfers each FIFO head into an active context, expands it into 64-byte reads, and allocates a rotating 10-bit request ID when AR handshakes. |
 | Address ownership | `common/prefetch/wppp_lut.sv` | Tracks 1024 valid IDs and stores ID-to-address mappings in `w4096_d64`; a response clears its valid bit. |
@@ -107,17 +107,17 @@ For cacheline index `n`, the read address is `translated_address + n * 64`.
 
 ## Capacity and Generated IP
 
-The translation cache holds 524,288 4 KiB mappings (2 GiB coverage): four
-banks, 16,384 sets per bank, and eight 64-bit ways. VA `[13:12]` selects bank,
-VA `[27:14]` selects set, and VA `[47:28]` is the tag. A 32x8 hashed MSHR
+The translation cache holds 262,144 4 KiB mappings (1 GiB coverage): two
+banks, 16,384 sets per bank, and eight 64-bit ways. VA `[12]` selects bank,
+VA `[26:13]` selects set, and VA `[47:27]` is the tag. A 32x8 hashed MSHR
 coalesces equal VPNs. A one-entry-per-cycle timing wheel produces the fixed
 440-cycle translation service (1.1 us at the target 400 MHz), followed by one
-cycle to commit the RAM write. Cache rows use four generated 512x16K RAMs and
+cycle to commit the RAM write. Cache rows use two generated 512x16K RAMs and
 are cleared by a row sweep rather than reset flops. Same-cycle timer release
 and allocation preserve the new entry. The 440-slot timer uses explicit wrap;
 its flush index covers slots above 255.
 
-Per-set round-robin pointers use 196,608 bits of MLAB storage across the four
+Per-set round-robin pointers use 98,304 bits of logical RR storage across the two
 banks. Their local `no_rw_check` attribute is safe because same-set insertion
 collisions bypass the RAM read. Without it, Quartus 25.3 expanded the pointer
 arrays into registers; see `WPPP-ATC-RAM-013` for the synthesis comparison.
@@ -144,19 +144,18 @@ a fixed-offset translation-cache emulator, with the following boundaries:
 | Eight 64-bit hints per line, 48-bit VA and 16-bit count; zero-address sentinel (pp. 7–8, Code 1) | Implemented. Maximum count is 65,535 lines, or 4 MiB minus 64 bytes. The draft's rounded 4 MiB statement needs an explicit encoding rule if zero is intended to mean 65,536. |
 | Two 64 KiB command regions with private 64-byte thread slots (p. 8) | WPPP snoops one globally configured 4 KiB page; no process association or per-source isolation. |
 | PASID-tagged ATC and ATS over CXL.io (p. 7) | One fixed-offset address space, `PA = VA - offset`; no PASID, ATS requester, or arbitrary page mappings. |
-| Four banks, 16K sets per bank, eight ways, 2 GiB reach (p. 8) | Exact geometry and VA bank/set selection. Tags omit PASID. Round-robin replacement and 256 MSHRs are implementation choices. |
-| Three-cycle hit and average 1.1 us ATS service (p. 8) | With engine ready, accepted lookup at edge N reaches engine acceptance at N+3. Miss service is fixed at 440 cycles plus one RAM commit cycle; it does not model ATS variability. The shared FSM is not four concurrent lookup lanes. |
+| Four banks, 16K sets per bank, eight ways, 2 GiB reach (p. 8) | This 1 GiB variant uses 2 banks and 16K sets per bank. Tags omit PASID. Round-robin replacement and 256 MSHRs are implementation choices. |
+| Three-cycle hit and average 1.1 us ATS service (p. 8) | With engine ready, accepted lookup at edge N reaches engine acceptance at N+5. Miss service is fixed at 440 cycles plus one RAM commit cycle; it does not model ATS variability. The shared FSM is not four concurrent lookup lanes. |
 | Per-process drain and invalidation protecting writes/remapping (p. 7) | Global ATC flush cancels translation work and sweeps cache; already-issued engine work continues. No end-to-end drain acknowledgement or selective invalidation. |
 | Forward read responses as NCP writes (p. 8) | Existing finite response buffering can drop prefetches when full, without a dedicated counter; see `WPPP-NCP-OVERFLOW-012`. |
 | 400 MHz implementation and workload ATC hit rates (pp. 8, 10) | Frequency requires fresh timing evidence. Directed functional simulation does not establish workload hit rates or speedups. |
 
-The hit timing above is a static RTL boundary: the RAM response is available
-after N+1, the stage captures the translated fragment after N+2, and the engine
-accepts at N+3. Without stalls or fill conflicts, the shared FSM can accept
-successive hit-fragment lookups every four cycles within one hint, or every
-five cycles between separate single-page hints. These are structural bounds,
-not measured workload throughput; the draft does not specify four simultaneous
-lookups or a one-lookup-per-cycle requirement.
+For a warm, in-range fragment with a ready engine, N is the accepted cache
+lookup. The RAM returns its row after N+1. The bank captures tag matches and
+candidate PPNs at N+2, and the cache registers the selected response at N+3.
+The range check and emit registers consume it at N+4. The engine accepts
+the fragment on N+5. The shared FSM can issue the next fragment of that hint
+at N+6, or the first fragment of a queued new hint at N+7.
 
 ## Active Gaps
 
