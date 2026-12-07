@@ -90,6 +90,7 @@ set_global_assignment -name BOARD default
 set_global_assignment -name SYSTEMVERILOG_FILE common/axi_arbiter/axi_arbiter.sv
 set_global_assignment -name SYSTEMVERILOG_FILE common/prefetch/prefetch_hint_fifo.sv
 set_global_assignment -name SYSTEMVERILOG_FILE common/prefetch/wppp_hint_snoop.sv
+set_global_assignment -name SYSTEMVERILOG_FILE common/prefetch/wppp_atc_sdp_ram.sv
 set_global_assignment -name SYSTEMVERILOG_FILE common/prefetch/wppp_translation_cache_bank.sv
 set_global_assignment -name SYSTEMVERILOG_FILE common/prefetch/wppp_translation_cache.sv
 set_global_assignment -name SYSTEMVERILOG_FILE common/prefetch/wppp_translation_stage.sv

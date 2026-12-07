@@ -5,6 +5,8 @@
 module wppp_atc_directed_tb #(
     parameter int TEST_LATENCY = 440
 );
+    localparam int WARM_HIT_CYCLES = 8;
+    localparam int LOOKUP_TO_MISS = 6;
     logic clk = 0;
     always #1.25 clk = ~clk;
     logic rst_n = 0;
@@ -116,7 +118,7 @@ module wppp_atc_directed_tb #(
         // Repeat a cold page so lookup reaches the cache in its fill cycle.
         // Same-set fill arbitration must stall the lookup and then report hit.
         send_hint(64'h60000000,1);
-        cycles(TEST_LATENCY+2);
+        cycles(TEST_LATENCY + LOOKUP_TO_MISS - 2);
         send_hint(64'h60000000,1);
         cycles(40);
         check(fill_lookup_stalls>=2, "simultaneous same-set fill/lookup was not arbitrated");
@@ -165,11 +167,11 @@ module wppp_atc_directed_tb #(
     endtask
     task automatic max_hint;
         send_hint(64'h30000fc0,65535);
-        cycles(8000+TEST_LATENCY);
+        cycles(1025 * (LOOKUP_TO_MISS + 1) + TEST_LATENCY + 30);
         check(stats[1]==1025 && stats[3]==1025 && stats[4]==1025,
               $sformatf("max hint expected 1025 cold pages: miss %0d unique %0d fill %0d",stats[1],stats[3],stats[4]));
         check(emissions==0 && stats[6]==0 && stats[8]==0 && stats[9]==0,"max hint dropped/misclassified work");
-        send_hint(64'h30000fc0,65535,1); cycles(8000);
+        send_hint(64'h30000fc0,65535,1); cycles(1025 * (WARM_HIT_CYCLES + 1) + 30);
         check(emissions==1025,"max hint must emit 1025 page fragments");
         check(checked_fills == 1025 && expected_fill_edges.size() == 0, "missing timed fills");
         expect_fragment(0,64'h20000fc0,1,1);
@@ -361,10 +363,10 @@ module wppp_atc_directed_tb #(
             va=64'h70000000+(64'(phase+5)<<12);
             before_fill=stats[4]; before_unique=stats[3]; before_emissions=emissions;
             send_hint(va,1);
-            // The initial lookup needs four cycles between cache acceptance and
+            // Use the lookup-to-miss delay between cache acceptance and
             // miss classification. Offset the second hint to place its cache
             // request immediately before, during, or after the delayed fill.
-            cycles(TEST_LATENCY+2+phase);
+            cycles(TEST_LATENCY + LOOKUP_TO_MISS - 2 + phase);
             send_hint(va,1);
             settle();
             $display("WPPP_ATC_FILL_PHASE: offset=%0d unique=%0d fills=%0d emitted=%0d",
@@ -397,18 +399,18 @@ module wppp_atc_directed_tb #(
             do @(posedge clk); while (!(dut.TRANSLATED.cache_lookup_valid &&
                                         dut.TRANSLATED.cache_lookup_ready));
             // Sample handshakes at rising edges, before nonblocking updates.
-            for (int edge_offset = 0; edge_offset < 6; edge_offset++) begin
-                check(!out_valid, "engine accepted the warm lookup before N+6");
+            for (int edge_offset = 0; edge_offset < WARM_HIT_CYCLES; edge_offset++) begin
+                check(!out_valid, "engine accepted the warm lookup before N+8");
                 @(posedge clk);
             end
             check(out_valid && out_sel == i[0] && out_address == va-translation_offset &&
-                  out_count == 2, "wrong or missing engine transfer at N+6");
+                  out_count == 2, "wrong or missing engine transfer at N+8");
         end
         cycles(2);
         check(emissions == 4, "warm lookups must emit exactly once");
-        $display("WPPP_ATC_HIT_LATENCY: accepted lookup to ready engine = 6 cycles");
+        $display("WPPP_ATC_HIT_LATENCY: accepted lookup to ready engine = %0d cycles", WARM_HIT_CYCLES);
         // Cancel an in-flight hit at each new response boundary, before it emits.
-        for (int age = 2; age <= 6; age++) begin
+        for (int age = 1; age <= WARM_HIT_CYCLES; age++) begin
             send_hint(va, 1); settle(); // rewarm after the previous flush
             before_flush = emissions;
             send_hint(va, 1);
@@ -589,4 +591,84 @@ endmodule
 
 module wppp_atc_min_latency_tb;
     wppp_atc_directed_tb #(.TEST_LATENCY(1)) tb();
+endmodule
+
+// Exercise one lookup per edge directly at the two-bank cache, independently
+// of the translator FSM's single-fragment issue rate.
+module wppp_atc_bank_stream_tb;
+    localparam int RESPONSE_EDGE = 6; // sampling edge after N+5 register update
+    logic clk = 0, rst_n = 0, lookup_valid = 0, insert_valid = 0;
+    logic [35:0] lookup_vpn = 0, insert_vpn = 0;
+    logic [39:0] insert_ppn = 0, lookup_rsp_ppn;
+    logic lookup_ready, lookup_rsp_valid, lookup_rsp_hit, insert_ready, insert_commit;
+    logic flush_busy, flush_done;
+    logic expected_hit;
+    logic [39:0] expected_ppn;
+    int tick = 0, responses = 0, commits = 0;
+    typedef struct packed { int due; logic hit; logic [39:0] ppn; } response_t;
+    response_t pending[$];
+
+    always #1.25 clk = ~clk;
+    wppp_translation_cache dut (.flush_req(1'b0), .*);
+    always @(posedge clk) begin
+        response_t item;
+        tick++;
+        if (rst_n) begin
+            if (insert_commit) commits++;
+            if (lookup_valid) begin
+                if (!lookup_ready) $fatal(1,"unexpected lookup stall");
+                item = '{tick + RESPONSE_EDGE, expected_hit, expected_ppn};
+                pending.push_back(item);
+            end
+            if (pending.size() && pending[0].due == tick) begin
+                item = pending.pop_front();
+                if (lookup_rsp_valid !== 1'b1 || lookup_rsp_hit !== item.hit ||
+                    (item.hit && lookup_rsp_ppn !== item.ppn))
+                    $fatal(1,"wrong bank response at edge %0d, expected %h, observed %h", tick, item, lookup_rsp_ppn);
+                responses++;
+            end else if (lookup_rsp_valid !== 1'b0)
+                $fatal(1,"unexpected bank response at edge %0d", tick);
+        end
+    end
+
+    task automatic fill(input int tag, input bit bank, input int ppn);
+        @(negedge clk);
+        insert_valid = 1;
+        insert_vpn = (36'(tag) << 15) | 36'(bank);
+        insert_ppn = 40'(ppn);
+    endtask
+    task automatic lookup(input int tag, input bit bank, input bit hit, input int ppn);
+        @(negedge clk);
+        lookup_valid = 1;
+        lookup_vpn = (36'(tag) << 15) | 36'(bank);
+        expected_hit = hit;
+        expected_ppn = 40'(ppn);
+    endtask
+    initial begin
+        repeat (4) @(negedge clk);
+        rst_n = 1;
+        wait (!flush_busy);
+        for (int i = 0; i < 9; i++) fill(i, 0, 100+i);
+        // Duplicate tag in ways 0 and 7. The upper way has priority.
+        for (int i = 0; i < 8; i++) fill(i == 7 ? 0 : i, 1, 200+i);
+        @(negedge clk);
+        insert_valid = 0;
+        repeat (2) @(negedge clk);
+        lookup(0, 0, 0, 0);
+        lookup(0, 1, 1, 207);
+        for (int i = 1; i < 7; i++) begin
+            lookup(i, 0, 1, 100+i);
+            lookup(i, 1, 1, 200+i);
+        end
+        @(negedge clk); lookup_valid = 0;
+        lookup(8, 0, 1, 108);
+        lookup(7, 1, 0, 0);
+        @(negedge clk); lookup_valid = 0;
+        repeat (RESPONSE_EDGE+2) @(negedge clk);
+        if (responses != 16 || commits != 17 || pending.size())
+            $fatal(1,"expected 16 responses and 17 fill commits, got %0d and %0d", responses, commits);
+        $display("WPPP_TEST_PASS: RUN_ATC_BANK_STREAM");
+        $finish;
+    end
+    initial begin #1000000; $fatal(1,"bank stream watchdog"); end
 endmodule

@@ -5,6 +5,7 @@
 ../hardware_test_design/ip/fifo_wppp_atc/fifo_81b_32d/fifo_1941/sim/fifo_81b_32d_fifo_1941_xbievyq.v
 ../hardware_test_design/ip/fifo_wppp_atc/fifo_81b_32d/sim/fifo_81b_32d.v
 ../hardware_test_design/common/prefetch/wppp_hint_snoop.sv
+../hardware_test_design/common/prefetch/wppp_atc_sdp_ram.sv
 ../hardware_test_design/common/prefetch/wppp_translation_cache_bank.sv
 ../hardware_test_design/common/prefetch/wppp_translation_cache.sv
 ../hardware_test_design/common/prefetch/wppp_translation_stage.sv

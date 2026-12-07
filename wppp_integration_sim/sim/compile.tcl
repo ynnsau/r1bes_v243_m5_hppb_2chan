@@ -30,7 +30,7 @@ if {[catch {vlog -sv -work work +incdir+rtl +incdir+tb {*}$sources} message]} {
 # Avoid concurrent automatic vopt writes to the shared work library.
 set simulation_tops {wppp_integration_tb wppp_atc_integration_tb}
 if {[file exists tb/wppp_atc_directed_tb.sv]} {
-    lappend simulation_tops wppp_atc_directed_tb wppp_atc_min_latency_tb
+    lappend simulation_tops wppp_atc_directed_tb wppp_atc_min_latency_tb wppp_atc_bank_stream_tb
 }
 foreach top $simulation_tops {
     if {[catch {

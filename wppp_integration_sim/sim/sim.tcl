@@ -16,6 +16,9 @@ set load_args [list -lib work -L altera_mf_ver -L altera_lnsim_ver ${TOP_LEVEL}_
 if {$TOP_LEVEL eq "wppp_atc_directed_tb" && "+RUN_ATC_MIN_LATENCY" in $VSIM_PLUSARGS} {
     lset load_args end wppp_atc_min_latency_tb_batch_opt
 }
+if {$TOP_LEVEL eq "wppp_atc_directed_tb" && "+RUN_ATC_BANK_STREAM" in $VSIM_PLUSARGS} {
+    lset load_args end wppp_atc_bank_stream_tb_batch_opt
+}
 foreach plusarg $VSIM_PLUSARGS {
     if {$plusarg ne ""} { lappend load_args $plusarg }
 }

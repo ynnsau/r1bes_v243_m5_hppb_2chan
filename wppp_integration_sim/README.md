@@ -122,7 +122,8 @@ were reached. No internal cache/MSHR state is forced.
 
 | Test | What it checks |
 | --- | --- |
-| `RUN_ATC_HIT_LATENCY` | Accepted warm lookup to engine transfer in exactly six cycles; correct payload and flush cancellation across the new stages. |
+| `RUN_ATC_BANK_STREAM` | Consecutive same-set fills, replacement wrap and forwarding, duplicate-tag priority, and back-to-back alternating bank results with a bubble. |
+| `RUN_ATC_HIT_LATENCY` | Accepted warm lookup to engine transfer in exactly eight cycles; correct payload and flush cancellation across the new stages. |
 | `RUN_ATC_TIMER_REUSE` | Simultaneous old-miss completion/new-miss allocation, eventual fill and MSHR release, and exact 440-cycle request / 441-cycle RAM-commit latency. |
 | `RUN_ATC_READY_RACE` | Ready withdrawn at the transfer edge; no unaccepted enqueue pulse and exactly one eventual accepted fragment. |
 | `RUN_ATC_FILL_PHASES` | Nine lookup timings around a due fill, including a request already in the RAM pipeline; exactly one unique admission/insertion and an eventual hit. |

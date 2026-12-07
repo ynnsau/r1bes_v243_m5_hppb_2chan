@@ -142,15 +142,14 @@ The production 64-bit software hint record is:
 - VA `[12]` selects the bank, VA `[26:13]` selects the set, and VA `[47:27]`
   is the 21-bit tag. Entries contain a 40-bit PPN for 52-bit PA reconstruction.
   Replacement is round-robin independently for every bank/set.
-- Replacement-pointer RAM uses local `no_rw_check`: a same-set insertion
-  bypasses the colliding RAM read with the updated pointer, and flush disables
-  insertion reads. This permits MLAB inference without changing replacement
-  ordering.
-- The cache RAM registers both read address and output. Lookup tag and valid
-  stay aligned with the RAM. After lookup acceptance at N the bank registers
-  hit bits and candidate PPNs at N+2. The cache registers its selected response
-  at N+3. At N+4 the stage captures the payload and both range predicates.
-  The predicates qualify emission at N+5. A ready engine accepts at N+6.
+- Each bank reads its synchronous M20K replacement-pointer RAM when a fill is
+  accepted. A consecutive fill to the same set uses the preceding commit's next
+  pointer. Flush writes zero to every set.
+- After lookup acceptance at N, the cache RAM supplies its row after N+1.
+  The bank captures the row and tag at N+2, compares all eight ways at N+3,
+  and selects a winner per pair at N+4. The cache registers the winning PPN
+  at N+5. The translator captures the hit payload and PA range predicates at
+  N+6, qualifies the range at N+7, and transfers to a ready engine at N+8.
 - The lookup samples the configured PA window and fragment length. While RAM
   is reading, the stage computes the inclusive last byte within the 4 KiB page.
   It compares the translated first byte against the lower bound and the last

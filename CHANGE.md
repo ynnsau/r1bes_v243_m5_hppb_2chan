@@ -4,6 +4,12 @@ Reverse-chronological outcomes for WPPP source, verification, and workflow
 changes. Open issue state belongs in `BUG.md`; detailed test contracts belong
 in the relevant simulation README.
 
+## 2026-12-07
+
+### Eight-cycle ATC warm hit
+
+The 1 GiB cache captures complete bank rows before tag comparison and registers one winner per pair of ways. The translator samples the offset subtraction with the lookup. The timer payload and per-bank replacement pointers use synchronous inferred M20K RAMs. The directed gate checks the N+8 engine transfer, flush at every response boundary, and sustained bank traffic including replacement forwarding and duplicate-tag priority.
+
 ## 2026-12-06
 
 ### ATC timer read-ahead

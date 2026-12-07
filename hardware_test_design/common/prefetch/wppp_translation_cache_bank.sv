@@ -42,12 +42,10 @@ module wppp_translation_cache_bank #(
     logic [13:0]  bram_wraddress;
     logic          bram_wren;
 
-    // The replacement pointer is per set as required.  It is sampled into
-    // the one-cycle insertion pipeline.  Consecutive inserts to the same set
-    // bypass the not-yet-written pointer and therefore still advance RR.
-    // Same-address reads during writes are bypassed below; their RAM output
-    // is unused, so permit the MLAB's native read-during-write behavior.
-    (* ramstyle = "MLAB, no_rw_check" *) logic [WAY_WIDTH-1:0] rr_mem [SETS];
+    // A synchronous read starts with fill acceptance. If the preceding fill
+    // commits to the same set on that edge, forward its updated pointer.
+    logic [WAY_WIDTH-1:0] rr_read_way, rr_forward_way, rr_next_way;
+    logic rr_forward;
     logic                    insert_pipe_valid;
     logic [INDEX_WIDTH-1:0]  insert_pipe_index;
     logic [TAG_WIDTH-1:0]    insert_pipe_tag;
@@ -70,28 +68,50 @@ module wppp_translation_cache_bank #(
         (insert_valid && (insert_index == lookup_index)) ||
         (insert_pipe_valid && (insert_pipe_index == lookup_index));
     assign insert_commit = insert_pipe_valid && !flush_active;
-    // N+2: register the tag comparison and the PPN from the same RAM row.
-    // Preserve the existing highest-matching-way priority in the next stage.
+    // N+2 captures the bank row and its tag without a wide clock enable.
+    // N+3 compares all ways. N+4 selects the highest hit in each pair.
+    localparam int GROUPS = WAYS / 2;
+    logic [511:0] lookup_row;
+    logic [TAG_WIDTH-1:0] row_tag;
+    logic row_valid, compared_valid;
     logic [PPN_WIDTH-1:0] way_ppn [WAYS];
+    logic [GROUPS-1:0] group_hit;
+    logic [PPN_WIDTH-1:0] group_ppn [GROUPS];
     always_ff @(posedge clk) begin
-        lookup_rsp_valid <= rst_n && !flush_active && lookup_valid_d2;
-        if (lookup_valid_d2) begin
-            for (int way = 0; way < WAYS; way++) begin
-                hit_vec[way] <= bram_q[way * ENTRY_WIDTH + VALID_BIT] &&
-                    (bram_q[way * ENTRY_WIDTH + PPN_WIDTH +: TAG_WIDTH] == lookup_tag_d2);
-                way_ppn[way] <= bram_q[way * ENTRY_WIDTH +: PPN_WIDTH];
-            end
+        lookup_row <= bram_q;
+        row_tag <= lookup_tag_d2;
+        row_valid <= rst_n && !flush_active && lookup_valid_d2;
+        compared_valid <= rst_n && !flush_active && row_valid;
+        lookup_rsp_valid <= rst_n && !flush_active && compared_valid;
+        for (int way = 0; way < WAYS; way++) begin
+            hit_vec[way] <= lookup_row[way * ENTRY_WIDTH + VALID_BIT] &&
+                lookup_row[way * ENTRY_WIDTH + PPN_WIDTH +: TAG_WIDTH] == row_tag;
+            way_ppn[way] <= lookup_row[way * ENTRY_WIDTH +: PPN_WIDTH];
+        end
+        for (int group_idx = 0; group_idx < GROUPS; group_idx++) begin
+            group_hit[group_idx] <= |hit_vec[2*group_idx +: 2];
+            group_ppn[group_idx] <= hit_vec[2*group_idx+1] ?
+                way_ppn[2*group_idx+1] : way_ppn[2*group_idx];
         end
     end
 
-    assign lookup_rsp_hit = |hit_vec;
+    assign lookup_rsp_hit = |group_hit;
     always_comb begin
         lookup_rsp_ppn = '0;
-        for (int way = 0; way < WAYS; way++) begin
-            if (hit_vec[way])
-                lookup_rsp_ppn = way_ppn[way];
+        for (int group_idx = 0; group_idx < GROUPS; group_idx++) begin
+            if (group_hit[group_idx])
+                lookup_rsp_ppn = group_ppn[group_idx];
         end
     end
+
+    assign insert_pipe_way = rr_forward ? rr_forward_way : rr_read_way;
+    assign rr_next_way = insert_pipe_way + 1'b1;
+    wppp_atc_sdp_ram #(.WIDTH(WAY_WIDTH), .DEPTH(SETS)) replacement (
+        .clk(clk), .write_enable(rst_n && (flush_active || insert_pipe_valid)),
+        .write_address(flush_active ? flush_index : insert_pipe_index),
+        .write_data(flush_active ? {WAY_WIDTH{1'b0}} : rr_next_way),
+        .read_address(insert_index), .read_data(rr_read_way)
+    );
 
     assign fill_entry = {{UNUSED_WIDTH{1'b0}}, 1'b1, insert_pipe_tag, insert_pipe_ppn};
     always_comb begin
@@ -134,12 +154,12 @@ module wppp_translation_cache_bank #(
             insert_pipe_index <= '0;
             insert_pipe_tag <= '0;
             insert_pipe_ppn <= '0;
-            insert_pipe_way <= '0;
+            rr_forward <= 1'b0;
         end else if (flush_active) begin
             lookup_valid_d1 <= 1'b0;
             lookup_valid_d2 <= 1'b0;
             insert_pipe_valid <= 1'b0;
-            rr_mem[flush_index] <= '0;
+            rr_forward <= 1'b0;
         end else begin
             lookup_valid_d1 <= lookup_valid;
             lookup_valid_d2 <= lookup_valid_d1;
@@ -155,16 +175,8 @@ module wppp_translation_cache_bank #(
                 insert_pipe_index <= insert_index;
                 insert_pipe_tag <= insert_tag;
                 insert_pipe_ppn <= insert_ppn;
-                if (insert_pipe_valid &&
-                    (insert_pipe_index == insert_index)) begin
-                    insert_pipe_way <= insert_pipe_way + 1'b1;
-                end else begin
-                    insert_pipe_way <= rr_mem[insert_index];
-                end
-            end
-
-            if (insert_pipe_valid) begin
-                rr_mem[insert_pipe_index] <= insert_pipe_way + 1'b1;
+                rr_forward <= insert_pipe_valid && (insert_pipe_index == insert_index);
+                rr_forward_way <= rr_next_way;
             end
         end
     end

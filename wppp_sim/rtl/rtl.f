@@ -1,5 +1,6 @@
 ../hardware_test_design/common/include/types.sv
 rtl/behavioral_ip.sv
+../hardware_test_design/common/prefetch/wppp_atc_sdp_ram.sv
 ../hardware_test_design/common/prefetch/wppp_translation_cache_bank.sv
 ../hardware_test_design/common/prefetch/wppp_translation_cache.sv
 ../hardware_test_design/common/prefetch/wppp_translation_stage.sv

@@ -262,6 +262,11 @@ module wppp_translation_stage #(
                     // A continuation always starts at the next page boundary.
                     next_page <= fragment_vpn + 1'b1;
                     mshr_lookup_set <= mshr_hash(fragment_vpn);
+                    translation_subtract_valid <= (translation_offset_i[63:52] == 0) &&
+                        (translation_offset_i[11:0] == 0) &&
+                        ({4'b0, fragment_vpn} >= translation_offset_i[51:12]);
+                    translated_page_base <= {4'b0, fragment_vpn, 12'b0} -
+                                            translation_offset_i[51:0];
                     configured_pa_start <= pa_range_start_i;
                     configured_pa_end <= {1'b0, pa_range_start_i} + {1'b0, pa_range_span_i};
                     configured_span_nonzero <= (pa_range_span_i != 0);
@@ -333,11 +338,13 @@ module wppp_translation_stage #(
             end else begin : TIMER_RAM
                 // The current write slot and next read slot are distinct,
                 // including at wraparound. Validity is cleared separately.
-                (* ramstyle = "M20K" *) fill_record_t records [TRANSLATION_LATENCY];
-                always_ff @(posedge clk) begin
-                    if (timer_write) records[timer_ptr] <= allocation_record;
-                    due_fill <= records[timer_next_ptr];
-                end
+                wppp_atc_sdp_ram #(
+                    .WIDTH($bits(fill_record_t)), .DEPTH(TRANSLATION_LATENCY)
+                ) records (
+                    .clk(clk), .write_enable(timer_write), .write_address(timer_ptr),
+                    .write_data(allocation_record), .read_address(timer_next_ptr),
+                    .read_data(due_fill)
+                );
             end
             assign timer_due_valid = timer_valid[timer_ptr] && rst_n &&
                 !cache_flush_busy && !flush_req_i;
@@ -363,14 +370,6 @@ module wppp_translation_stage #(
                 translation_subtract_valid && !mshr_match && !lookup_saw_matching_fill &&
                 mshr_free && !timer_slot_available;
 
-            assign translation_subtract_valid =
-                (translation_offset_i[63:52] == 0) &&
-                (translation_offset_i[11:0] == 0) &&
-                ({4'b0, fragment_vpn, 12'b0} >=
-                 translation_offset_i[51:0]);
-            assign translated_page_base =
-                {4'b0, fragment_vpn, 12'b0} -
-                translation_offset_i[51:0];
             assign translated_pa = {cache_rsp_ppn, current_va[11:0]};
             assign translated_last_byte = {cache_rsp_ppn, last_line_in_page, 6'h3f};
 
@@ -572,7 +571,7 @@ module wppp_translation_stage #(
 
                         if ((hint_state == HINT_LOOKUP_WAIT) &&
                             cache_rsp_valid) begin
-                            // N+4: advance the cursor independently of the PA
+                            // N+6: advance the cursor independently of the PA
                             // guard. The hit payload below owns the old fragment.
                             current_va <= {16'b0, next_page, 12'b0};
                             current_count <= remaining_lines;
@@ -602,8 +601,8 @@ module wppp_translation_stage #(
                             end
                         end
 
-                        // N+5: qualify the held payload. A ready engine takes
-                        // it at N+6. Backpressure holds this fragment in EMIT.
+                        // N+7: qualify the held payload. A ready engine takes
+                        // it at N+8. Backpressure holds this fragment in EMIT.
                         if (hint_state == HINT_CHECK_RANGE) begin
                             if (hit_above_lower_bound && hit_below_upper_bound) begin
                                 hint_state <= HINT_EMIT;
