@@ -226,12 +226,15 @@ logic    mig_done_cnt_incr;
 -----------------------------------*/
 
     enum logic [1:0] {
-        STATE_WR_RESET,
+        STATE_WR_PREPARE,
         STATE_WR_ADDR,
         STATE_WR_DATA
     } state_wr, next_state_wr;
 
-    logic do_axi_write_work;
+    logic head_ready, can_capture_head;
+    logic [63:0] head_dst_base, stored_awaddr;
+    logic [11:0] stored_awid;
+    logic [5:0] stored_awuser;
     logic [511:0] axi_wdata_stored;
     logic [$clog2(PG_NUM_ENTRIES)-1:0] w_req_tracker[MIG_GRP_SIZE];        // FIFO Depth
     logic w_req_tracker_valid[MIG_GRP_SIZE];
@@ -254,12 +257,16 @@ logic    mig_done_cnt_incr;
     endfunction
 
 
-    // as long as the fifo has even one element, this should start
-    assign do_axi_write_work = !draining_fifo && !fifo_empty;
+    // Peek at the show-ahead FIFO. An issued AW owns the same head until
+    // the handshake pops it and releases exactly one read credit.
+    assign head_dst_base = dst_addr_base[fifo_rdata[518 +: $clog2(MIG_GRP_SIZE)]];
+    assign head_ready = !draining_fifo && !fifo_empty && (head_dst_base != 0);
+    assign can_capture_head = (state_wr == STATE_WR_PREPARE) ||
+        ((state_wr == STATE_WR_DATA) && hppb_axi_w_ch.wready);
 
     always_ff @(posedge axi4_mm_clk) begin
         if (!axi4_mm_rst_n) begin
-            state_wr <= STATE_WR_RESET;
+            state_wr <= STATE_WR_PREPARE;
             dst_addr_base <= '{default: '0};
 
             // dst_mig_done <= '{default: '0};
@@ -290,7 +297,14 @@ logic    mig_done_cnt_incr;
                 end
             end
 
-            if (write_addr_accepted) axi_wdata_stored <= fifo_rdata[511:0];
+            // During a W stall retain its complete payload. On W acceptance
+            // capture the next line so a busy FIFO can issue AW every two edges.
+            if (can_capture_head) begin
+                stored_awaddr <= head_dst_base + {52'b0, fifo_rdata[517:512], 6'b0};
+                stored_awid <= 12'(fifo_rdata[512 +: $clog2(MIG_GRP_SIZE)+6]);
+                stored_awuser <= {head_dst_base >= 64'h0000008080000000, csr_awuser[4:0]};
+                axi_wdata_stored <= fifo_rdata[511:0];
+            end
 
         end
     end
@@ -298,21 +312,19 @@ logic    mig_done_cnt_incr;
     always_comb begin
         next_state_wr = state_wr;
         unique case(state_wr)
-            STATE_WR_RESET: begin
-                if (do_axi_write_work) begin
+            STATE_WR_PREPARE: begin
+                if (head_ready) begin
                     next_state_wr = STATE_WR_ADDR;
                 end
             end
             STATE_WR_ADDR: begin
                 if (write_addr_accepted) begin
                     next_state_wr = STATE_WR_DATA;
-                end else if (!do_axi_write_work) begin
-                    next_state_wr = STATE_WR_RESET;
                 end
             end
             STATE_WR_DATA: begin
                 if (hppb_axi_w_ch.wvalid & hppb_axi_w_ch.wready) begin
-                    next_state_wr = do_axi_write_work ? STATE_WR_ADDR : STATE_WR_RESET;
+                    next_state_wr = head_ready ? STATE_WR_ADDR : STATE_WR_PREPARE;
                 end
             end
 
@@ -320,20 +332,15 @@ logic    mig_done_cnt_incr;
         endcase
     end
 
-    logic [63:0] dst_addr_base_from_fifo;
     always_comb begin
         set_wr_default();
         hppb_axi_w_ch.wdata = axi_wdata_stored;
-        dst_addr_base_from_fifo = '0;
         unique case(state_wr)
             STATE_WR_ADDR: begin
-                // can't expect to move anything if there's nothing to move or if the page is at address zero: second condition is handled by src already
-                dst_addr_base_from_fifo = dst_addr_base[fifo_rdata[($clog2(MIG_GRP_SIZE)-1) + 518:518]];
-                hppb_axi_w_ch.awvalid = ~fifo_empty & (dst_addr_base_from_fifo != '0);
-                hppb_axi_w_ch.awuser = {dst_addr_base_from_fifo >= 64'h0000008080000000, csr_awuser[4:0]};//csr_awuser; 
-                hppb_axi_w_ch.awid = {1'b0, fifo_rdata[($clog2(MIG_GRP_SIZE)-1) + 518:512]};
-                hppb_axi_w_ch.awaddr = dst_addr_base_from_fifo + fifo_rdata[517:512] * 512/8;       // byte aligned address
-
+                hppb_axi_w_ch.awvalid = axi4_mm_rst_n;
+                hppb_axi_w_ch.awaddr = stored_awaddr;
+                hppb_axi_w_ch.awid = stored_awid;
+                hppb_axi_w_ch.awuser = stored_awuser;
             end
             STATE_WR_DATA: begin
                 hppb_axi_w_ch.wvalid = 1'b1;

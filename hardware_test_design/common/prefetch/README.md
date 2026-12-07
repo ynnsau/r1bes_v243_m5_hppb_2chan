@@ -142,9 +142,10 @@ The production 64-bit software hint record is:
 - VA `[12]` selects the bank, VA `[26:13]` selects the set, and VA `[47:27]`
   is the 21-bit tag. Entries contain a 40-bit PPN for 52-bit PA reconstruction.
   Replacement is round-robin independently for every bank/set.
-- Each bank reads its synchronous M20K replacement-pointer RAM when a fill is
-  accepted. A consecutive fill to the same set uses the preceding commit's next
-  pointer. Flush writes zero to every set.
+- At fill acceptance each bank reads the per-set MLAB replacement pointer
+  and registers an eight-bit victim-way mask. A consecutive fill to the same
+  set takes the preceding commit's next pointer. On the following edge the
+  registered mask selects the data RAM byte lanes. Flush clears every pointer.
 - After lookup acceptance at N, the cache RAM supplies its row after N+1.
   The bank captures the row and tag at N+2, compares all eight ways at N+3,
   and selects a winner per pair at N+4. The cache registers the winning PPN

@@ -42,10 +42,11 @@ module wppp_translation_cache_bank #(
     logic [13:0]  bram_wraddress;
     logic          bram_wren;
 
-    // A synchronous read starts with fill acceptance. If the preceding fill
-    // commits to the same set on that edge, forward its updated pointer.
-    logic [WAY_WIDTH-1:0] rr_read_way, rr_forward_way, rr_next_way;
-    logic rr_forward;
+    // Read the per-set victim combinationally and register the selected byte
+    // lanes at fill acceptance. The commit edge only distributes this mask.
+    (* ramstyle = "MLAB, no_rw_check" *) logic [WAY_WIDTH-1:0] rr_mem [SETS];
+    logic [WAY_WIDTH-1:0] fill_way, next_way;
+    (* preserve *) logic [WAYS-1:0] insert_way_enable;
     logic                    insert_pipe_valid;
     logic [INDEX_WIDTH-1:0]  insert_pipe_index;
     logic [TAG_WIDTH-1:0]    insert_pipe_tag;
@@ -104,14 +105,19 @@ module wppp_translation_cache_bank #(
         end
     end
 
-    assign insert_pipe_way = rr_forward ? rr_forward_way : rr_read_way;
-    assign rr_next_way = insert_pipe_way + 1'b1;
-    wppp_atc_sdp_ram #(.WIDTH(WAY_WIDTH), .DEPTH(SETS)) replacement (
-        .clk(clk), .write_enable(rst_n && (flush_active || insert_pipe_valid)),
-        .write_address(flush_active ? flush_index : insert_pipe_index),
-        .write_data(flush_active ? {WAY_WIDTH{1'b0}} : rr_next_way),
-        .read_address(insert_index), .read_data(rr_read_way)
-    );
+    assign next_way = insert_pipe_way + 1'b1;
+    // On a same-set collision the preceding fill commits on this edge.
+    assign fill_way = (insert_pipe_valid && insert_pipe_index == insert_index) ?
+                      next_way : rr_mem[insert_index];
+
+    always_ff @(posedge clk) begin
+        if (rst_n) begin
+            if (flush_active)
+                rr_mem[flush_index] <= '0;
+            else if (insert_pipe_valid)
+                rr_mem[insert_pipe_index] <= next_way;
+        end
+    end
 
     assign fill_entry = {{UNUSED_WIDTH{1'b0}}, 1'b1, insert_pipe_tag, insert_pipe_ppn};
     always_comb begin
@@ -127,7 +133,9 @@ module wppp_translation_cache_bank #(
             bram_byteena = '1;
             bram_wren = 1'b1;
         end else if (insert_pipe_valid) begin
-            bram_byteena[(insert_pipe_way * WAY_BYTES) +: WAY_BYTES] = '1;
+            for (int way = 0; way < WAYS; way++) begin
+                bram_byteena[way * WAY_BYTES +: WAY_BYTES] = {WAY_BYTES{insert_way_enable[way]}};
+            end
             bram_wren = 1'b1;
         end
     end
@@ -154,12 +162,10 @@ module wppp_translation_cache_bank #(
             insert_pipe_index <= '0;
             insert_pipe_tag <= '0;
             insert_pipe_ppn <= '0;
-            rr_forward <= 1'b0;
         end else if (flush_active) begin
             lookup_valid_d1 <= 1'b0;
             lookup_valid_d2 <= 1'b0;
             insert_pipe_valid <= 1'b0;
-            rr_forward <= 1'b0;
         end else begin
             lookup_valid_d1 <= lookup_valid;
             lookup_valid_d2 <= lookup_valid_d1;
@@ -175,8 +181,8 @@ module wppp_translation_cache_bank #(
                 insert_pipe_index <= insert_index;
                 insert_pipe_tag <= insert_tag;
                 insert_pipe_ppn <= insert_ppn;
-                rr_forward <= insert_pipe_valid && (insert_pipe_index == insert_index);
-                rr_forward_way <= rr_next_way;
+                insert_pipe_way <= fill_way;
+                insert_way_enable <= WAYS'(1) << fill_way;
             end
         end
     end

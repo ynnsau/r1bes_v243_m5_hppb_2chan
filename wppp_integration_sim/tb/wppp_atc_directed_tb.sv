@@ -631,16 +631,16 @@ module wppp_atc_bank_stream_tb;
         end
     end
 
-    task automatic fill(input int tag, input bit bank, input int ppn);
+    task automatic fill(input int tag, input bit bank, input int ppn, input int set_idx=0);
         @(negedge clk);
         insert_valid = 1;
-        insert_vpn = (36'(tag) << 15) | 36'(bank);
+        insert_vpn = (36'(tag) << 15) | (36'(set_idx) << 1) | 36'(bank);
         insert_ppn = 40'(ppn);
     endtask
-    task automatic lookup(input int tag, input bit bank, input bit hit, input int ppn);
+    task automatic lookup(input int tag, input bit bank, input bit hit, input int ppn, input int set_idx=0);
         @(negedge clk);
         lookup_valid = 1;
-        lookup_vpn = (36'(tag) << 15) | 36'(bank);
+        lookup_vpn = (36'(tag) << 15) | (36'(set_idx) << 1) | 36'(bank);
         expected_hit = hit;
         expected_ppn = 40'(ppn);
     endtask
@@ -665,8 +665,22 @@ module wppp_atc_bank_stream_tb;
         lookup(7, 1, 0, 0);
         @(negedge clk); lookup_valid = 0;
         repeat (RESPONSE_EDGE+2) @(negedge clk);
-        if (responses != 16 || commits != 17 || pending.size())
-            $fatal(1,"expected 16 responses and 17 fill commits, got %0d and %0d", responses, commits);
+        // Alternate two sets within one bank. Each must wrap independently,
+        // including the read immediately following a write to the other set.
+        for (int tag = 0; tag < 9; tag++) begin
+            fill(tag, 0, 300+tag, 1);
+            fill(tag, 0, 400+tag, 2);
+        end
+        @(negedge clk); insert_valid = 0;
+        repeat (2) @(negedge clk);
+        for (int tag = 0; tag < 9; tag++) begin
+            lookup(tag, 0, tag != 0, 300+tag, 1);
+            lookup(tag, 0, tag != 0, 400+tag, 2);
+        end
+        @(negedge clk); lookup_valid = 0;
+        repeat (RESPONSE_EDGE+2) @(negedge clk);
+        if (responses != 34 || commits != 35 || pending.size())
+            $fatal(1,"expected 34 responses and 35 commits, got %0d and %0d", responses, commits);
         $display("WPPP_TEST_PASS: RUN_ATC_BANK_STREAM");
         $finish;
     end

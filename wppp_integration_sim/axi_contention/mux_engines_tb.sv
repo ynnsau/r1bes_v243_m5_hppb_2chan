@@ -6,6 +6,7 @@ module mux_engines_tb;
     int hint_lines;
     logic [63:0] src_base = SRC, dst_base = DST;
     logic clk = 0, rst_n = 0, enqueue, new_pair;
+    logic [5:0] hp_awuser = 6'h05;
     always #5 clk = ~clk;
     axi_ports hp(), wp(), ctl(), mem();
     mux_tree tree(clk, rst_n, wp, hp, ctl, mem);
@@ -13,7 +14,7 @@ module mux_engines_tb;
     logic [63:0] src[SLOTS], dst[SLOTS], migrations, pushes;
     hot_page_push #(.MIG_GRP_SIZE(SLOTS)) migration (
         .axi4_mm_clk(clk), .axi4_mm_rst_n(rst_n), .src_addr(src), .dst_addr(dst),
-        .new_addr_available(new_pair), .csr_aruser(6'h3), .csr_awuser(6'h5),
+        .new_addr_available(new_pair), .csr_aruser(6'h3), .csr_awuser(hp_awuser),
         .mig_done_cnt(migrations), .hppb_axi_r_ch(hp), .hppb_axi_w_ch(hp));
     wppprefetch_rw_pipeline_v2 prefetch (
         .axi4_mm_clk(clk), .axi4_mm_rst_n(rst_n), .wppp_axi_r_ch(wp), .wppp_axi_w_ch(wp),
@@ -67,6 +68,9 @@ module mux_engines_tb;
         offer_b = 1;
         if (boundary) begin
             serve_hp = hp_reads >= 256;
+            // Change the CSR while the first AW is stalled. The pending
+            // packet keeps its original user bits; the next one samples 0x12.
+            if (cycle == 640) hp_awuser = 6'h12;
             mem.awready = cycle == 650 || cycle >= 780;
             mem.wready = cycle >= 800;
         end
@@ -168,6 +172,9 @@ module mux_engines_tb;
             check(mem.awaddr === (id[11] ? read_addr(id) - src_base + dst_base : read_addr(id)),
                   "wrong destination address for AWID");
             check(id[11] ? (hp.awvalid && hp.awready) : (wp.awvalid && wp.awready), "wrong AW grant");
+            if (boundary && id[11])
+                check(mem.awuser === (hp_addresses == 0 ? 6'h05 : 6'h12),
+                      "HPPB AW user must belong to the captured line");
             if (id[11]) hp_addresses++;
             if (!id[11] && hp.awvalid && !hp.awready) wp_aw_grants++;
             outstanding_w = {mem.awaddr,id,mem.awuser};
