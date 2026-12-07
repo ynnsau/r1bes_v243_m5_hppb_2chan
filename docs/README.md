@@ -6,6 +6,7 @@ competing sources of truth.
 
 ## Start Here
 
+- [SPR5 dashboard handoff](spr5_dashboard_handoff.md) covers the compilation home page, WPPP monitoring, deployment, and rollback.
 - [`../README.md`](../README.md): stable project overview and primary commands.
 - [`../PROJECT.md`](../PROJECT.md): dense WPPP implementation handoff and
   integration reference.

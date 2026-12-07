@@ -1,0 +1,14 @@
+[Unit]
+Description=SPR5 compilation dashboards home page
+
+[Service]
+Type=simple
+WorkingDirectory=%h/.local/share/spr5-dashboards/main
+ExecStart=/usr/bin/python3 -B home.py
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+UMask=0077
+
+[Install]
+WantedBy=default.target
