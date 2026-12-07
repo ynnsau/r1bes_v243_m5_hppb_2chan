@@ -1,0 +1,29 @@
+#!/usr/bin/python3 -I
+"""Move only this process into a fixed P0 Quartus slot, then drop all privilege."""
+import os
+import pwd
+import re
+import sys
+
+ACCOUNT = "yans3"
+GROUPS = {"v2": "user-quartus-ccd0", "v3": "user-quartus-ccd1"}
+if os.uname().nodename.split(".")[0] != "yans3-p0" or os.geteuid() != 0:
+    sys.exit("P0 local placement helper only")
+account = pwd.getpwnam(ACCOUNT)
+if os.environ.get("SUDO_UID") != str(account.pw_uid) or len(sys.argv) != 3:
+    sys.exit("expected WPPP operator, slot and run ID")
+slot, job = sys.argv[1:]
+if slot not in GROUPS or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}", job):
+    sys.exit("invalid slot or run ID")
+# No PID, executable, path, environment or shell expression from the caller.
+with open("/sys/fs/cgroup/user.slice/" + GROUPS[slot] + "/cgroup.procs", "w") as handle:
+    handle.write("0\n")
+os.chdir("/")
+env = {"HOME": account.pw_dir, "USER": ACCOUNT, "LOGNAME": ACCOUNT,
+       "PATH": "/usr/bin:/bin", "LANG": "C.UTF-8", "TZ": "America/Chicago"}
+os.execve("/usr/bin/setpriv", [
+    "setpriv", "--reuid", str(account.pw_uid), "--regid", str(account.pw_gid),
+    "--init-groups", "--inh-caps=-all", "--ambient-caps=-all", "--bounding-set=-all",
+    "--no-new-privs", "--", "/bin/bash", account.pw_dir + "/Documents/remap_dev/tools/local/remap_env.sh",
+    "/usr/bin/python3", "-IB", account.pw_dir + "/Documents/wppp_p0/control/worker.py", "work", job, slot,
+], env)

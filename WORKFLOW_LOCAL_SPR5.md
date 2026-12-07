@@ -2,6 +2,8 @@
 
 Use one worktree and one full fit per RTL change. The WPPP [acceptance gates](WORKFLOW.md) and [machine runbook](README_LOCAL_MACHINE.md) supply the commands, IP setup, tools and recovery procedure. This adapts the Remap simulate, publish and submit sequence to WPPP on SPR5. The original [development workflow](docs/reference/remap/WORKFLOW.md) and [SPR5 handoff workflow](docs/reference/remap/WORKFLOW_LOCAL_SPR5.md) are reference copies from Remap commit `36f9d4662f36c5d5415b429d326ec2597ce2d2e0`. Their relative links and commands refer to the Remap checkout.
 
+For a P0 fit, complete the SPR5 simulation and Git publication steps below, then use the [WPPP P0 handoff](ops/p0/README.md) for submission, status pings and report collection.
+
 ## Two ATC timing experiments
 
 | Fit | Starting point | Change and check |

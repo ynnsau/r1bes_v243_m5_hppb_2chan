@@ -1,0 +1,1 @@
+yans3 ALL=(root) NOPASSWD: /usr/local/sbin/wppp-p0-enter
