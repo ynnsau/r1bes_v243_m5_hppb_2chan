@@ -114,6 +114,32 @@ def ping(directory, event, status, message):
         print(f"Notification unavailable: {exc}", flush=True)
 
 
+def check_license(directory):
+    # FlexNet follows the short lmgrd hostname advertised by the server.
+    # Preserve the existing search list for other tools inside this job.
+    search = os.environ.get("LOCALDOMAIN")
+    if search is None:
+        search = ""
+        for line in Path("/etc/resolv.conf").read_text().splitlines():
+            fields = line.partition("#")[0].split()
+            if fields and fields[0] in ("domain", "search"):
+                search = " ".join(fields[1:])
+    os.environ["LOCALDOMAIN"] = " ".join(dict.fromkeys(["csl.illinois.edu", *search.split()]))
+    endpoint = os.environ["LM_LICENSE_FILE"]
+    result = subprocess.run(["lmutil", "lmdiag", "-n", "-c", endpoint, "quartus_pro"],
+                            text=True, capture_output=True, timeout=30)
+    # lmdiag can return zero even when checkout fails.
+    output = (result.stdout + result.stderr).splitlines()
+    ok = result.returncode == 0 and any(line.strip() == "This license can be checked out"
+                                        for line in output)
+    save(directory / "license-check.json", feature="quartus_pro", endpoint=endpoint,
+         checked=now(), status="pass" if ok else "fail")
+    if not ok:
+        detail = next((line.strip() for line in output if "Licensing error:" in line),
+                      "lmdiag did not confirm checkout")
+        raise RuntimeError(f"Quartus Pro license unavailable at {endpoint}: {detail}")
+
+
 def work(directory, slot):
     flow = flow_module()
     dispatch = read(directory / "dispatch.json")
@@ -133,6 +159,7 @@ def work(directory, slot):
             json.dump(dict(started=now(), uid=os.getuid(), slot=slot, cpus=cpus,
                            affinity=sorted(os.sched_getaffinity(0)), pid=os.getpid()), out, indent=2)
         verify(directory)
+        check_license(directory)
         repo = directory / "source"
         from spr5_compile_result import execute, finish
         from submit_spr5_compile import make_manifest
