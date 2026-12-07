@@ -6,12 +6,14 @@ import logging
 import math
 import threading
 import time
-from datetime import datetime, timezone
 from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
+from estimate_time import (
+    CENTRAL, chicago_time, duration, estimate, estimated_end, history, instant,
+)
 from runs import ACTIVE, read, snapshot, utc
 
 PREFIX = "/wppp-jobs"
@@ -23,14 +25,48 @@ def h(value):
     return escape(str(value), quote=True)
 
 
-def tm(value):
-    if not value:
-        return "—"
-    try:
-        dt = datetime.fromisoformat(value).astimezone(timezone.utc)
-    except (TypeError, ValueError):
-        return "—"
-    return dt.strftime("%b %d, %Y · %H:%M")
+def local_iso(value):
+    dt = instant(value)
+    return dt.astimezone(CENTRAL).isoformat() if dt else None
+
+
+def dashboard_view(data):
+    """Prepare the public view while keeping the collected receipts intact."""
+    rows = data["runs"]
+    samples = history(rows)
+    typical = estimate(samples) if samples else None
+    public_rows = []
+    for row in rows:
+        public = dict(row, typical_seconds=None, estimated_end=None)
+        for key in ("started", "ended", "phase_at", "seen", "sort_time"):
+            public[key] = local_iso(row.get(key))
+        if row["mode"] == "full" and not row.get("retained") and not row.get("ended"):
+            if row["status"] == "Queued":
+                public["typical_seconds"] = typical
+            elif row["status"] == "Running":
+                start = instant(row.get("started"))
+                prior = history(rows, start) if start else []
+                if prior:
+                    seconds = estimate(prior)
+                    public["typical_seconds"] = seconds
+                    public["estimated_end"] = estimated_end(start, seconds)
+        public_rows.append(public)
+    return dict(
+        data, runs=public_rows, checked=local_iso(data.get("checked")),
+        refreshed=local_iso(data.get("refreshed")), timezone=CENTRAL.key,
+        typical_seconds=typical, sample_count=len(samples),
+    )
+
+
+def forecast(row, checked):
+    if row.get("estimated_end"):
+        end = row["estimated_end"]
+        now = instant(checked)
+        label = "Past typical finish" if now and now > instant(end) else "Typical finish"
+        return (label, chicago_time(end, round_minute=True))
+    if row.get("typical_seconds") is not None:
+        return ("Typical compile time", duration(row["typical_seconds"]) + " from start")
+    return None
 
 
 def ns(value):
@@ -64,7 +100,7 @@ def page(title, body, checked):
     return f'''<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="refresh" content="{REFRESH}"><title>{h(title)}</title><link rel="stylesheet" href="{PREFIX}/app.css"></head>
 <body><header><nav aria-label="Breadcrumb"><a href="/" class="brand"><i class="mark" aria-hidden="true"></i>SPR5</a><span class="divider">/</span><a href="{PREFIX}/">WPPP Jobs</a></nav></header>
-<main>{body}</main><footer><span>SPR5 · WPPP</span><span>Checked {h(tm(checked))} UTC · Refreshes every {REFRESH}s</span></footer></body></html>'''
+<main>{body}</main><footer><span>SPR5 · WPPP</span><span>Checked {h(chicago_time(checked))} · Refreshes every {REFRESH}s</span></footer></body></html>'''
 
 
 def issues(data):
@@ -74,28 +110,30 @@ def issues(data):
             '<aside class="notice" role="status">'
             + h(" ".join(notes))
             + " Last data refresh: "
-            + h(tm(data.get("refreshed")))
-            + " UTC.</aside>"
+            + h(chicago_time(data.get("refreshed")))
+            + ".</aside>"
         )
     return ""
 
 
-def row_markup(r):
+def row_markup(r, checked):
     source = r["branch"] or "Branch unrecorded"
     if r["commit"]:
         source += f" · {r['commit'][:9]}"
     retained = (
-        f"<small>Last seen {h(tm(r.get('seen')))} UTC</small>"
+        f"<small>Last seen {h(chicago_time(r.get('seen')))}</small>"
         if r.get("retained")
         else ""
     )
     scheduler_status = (
         f"<small>Slurm {h(r['slurm'].lower())}</small>" if r["slurm"] else ""
     )
+    prediction = forecast(r, checked)
+    timing = f"<small>{h(prediction[0])} · {h(prediction[1])}</small>" if prediction else ""
     return f'''<tr><td data-label="Job"><a class="job" href="{PREFIX}/runs/{h(r["id"])}">{"Job " + h(r["job"]) if r["job"] else h(r["name"])}</a>
 <small class="source" title="{h(source)}">{h(source)}</small></td><td data-label="Status">{badge(r["status"])}{scheduler_status}{retained}</td>
 <td data-label="Stage">{h(r["phase"])}</td><td data-label="Simulation">{sim(r)}</td><td data-label="WNS (ns)" class="num">{ns(r["wns"])}</td>
-<td data-label="TNS (ns)" class="num">{ns(r["tns"])}</td><td data-label="Started (UTC)">{h(tm(r["started"]))}</td></tr>'''
+<td data-label="TNS (ns)" class="num">{ns(r["tns"])}</td><td data-label="Started (Chicago)">{h(chicago_time(r["started"]))}{timing}</td></tr>'''
 
 
 def board(data, view):
@@ -121,11 +159,19 @@ def board(data, view):
         )
     )
     table = (
-        "".join(row_markup(r) for r in filtered[view])
+        "".join(row_markup(r, data.get("checked")) for r in filtered[view])
         or '<tr><td colspan="7" class="empty">No runs in this view.</td></tr>'
     )
-    body = f"""<div class="heading"><h1>WPPP Jobs</h1><span class="device">m5_hppb_2chan</span></div>{issues(data)}
-<nav class="tabs" aria-label="Compile filters">{tabs}</nav><div class="surface"><table><thead><tr><th>Job / source</th><th>Status</th><th>Compile stage</th><th>Simulation</th><th class="num">WNS <em>ns</em></th><th class="num">TNS <em>ns</em></th><th>Started <em>UTC</em></th></tr></thead><tbody>{table}</tbody></table></div>"""
+    summary = ""
+    if data.get("typical_seconds") is not None:
+        count = data["sample_count"]
+        builds = "build" if count == 1 else "builds"
+        summary = (
+            f"<p>Typical full compile time <strong>{duration(data['typical_seconds'])}</strong>"
+            f" · median of {count} completed {builds}</p>"
+        )
+    body = f"""<div class="heading"><h1>WPPP Jobs</h1><span class="device">m5_hppb_2chan</span></div>{issues(data)}{summary}
+<nav class="tabs" aria-label="Compile filters">{tabs}</nav><div class="surface"><table><thead><tr><th>Job / source</th><th>Status</th><th>Compile stage</th><th>Simulation</th><th class="num">WNS <em>ns</em></th><th class="num">TNS <em>ns</em></th><th>Started <em>Chicago</em></th></tr></thead><tbody>{table}</tbody></table></div>"""
     return page("WPPP Jobs", body, data.get("checked"))
 
 
@@ -140,21 +186,24 @@ def detail(data, r):
             + "</dl>"
         )
 
-    meta = fields(
-        [
-            ("Run directory", r["folder"]),
-            ("Worktree", r["worktree"]),
-            ("Branch pointing to commit", r["branch"]),
-            ("Commit", r["commit"]),
-            ("Compile mode", r["mode"]),
-            ("Toolchain", r["quartus"]),
-            ("Slurm job", r["job"]),
-            ("Current Slurm state", r["slurm"]),
-            ("Allocated node", r["nodes"]),
-            ("Started (UTC)", tm(r["started"])),
-            ("Finished (UTC)", tm(r["ended"])),
-        ]
-    )
+    run_details = [
+        ("Run directory", r["folder"]),
+        ("Worktree", r["worktree"]),
+        ("Branch pointing to commit", r["branch"]),
+        ("Commit", r["commit"]),
+        ("Compile mode", r["mode"]),
+        ("Toolchain", r["quartus"]),
+        ("Slurm job", r["job"]),
+        ("Current Slurm state", r["slurm"]),
+        ("Allocated node", r["nodes"]),
+        ("Started", chicago_time(r["started"])),
+    ]
+    prediction = forecast(r, data.get("checked"))
+    if prediction:
+        run_details.append(prediction)
+    if r["ended"] or not prediction:
+        run_details.append(("Finished", chicago_time(r["ended"])))
+    meta = fields(run_details)
     tests = r["tests"]
     if r["simulation"]:
         sim_text = f"{sim(r)} · {tests['PASS']} functional passes, {tests['XFAIL']} expected failures"
@@ -172,7 +221,7 @@ def detail(data, r):
     title = "Job " + r["job"] if r["job"] else r["name"]
     notes = "".join(f"<p>{h(msg)}</p>" for msg in r["reasons"])
     if r.get("retained"):
-        notes += f"<p>Historical snapshot last seen {h(tm(r['seen']))} UTC.</p>"
+        notes += f"<p>Historical snapshot last seen {h(chicago_time(r['seen']))}.</p>"
     body = f'''<a class="back" href="{PREFIX}/">← All WPPP runs</a><div class="heading"><h1>{h(title)}</h1>{badge(r["status"])}</div>
 <p class="run-name">{h(r["name"])}</p>{issues(data)}<section class="phase"><h2>Compile stage</h2><strong>{h(r["phase"])}</strong>{notes}</section>
 <div class="detail-grid"><section class="panel"><h2>Timing and validation</h2>{metrics}</section><section class="panel"><h2>Run details</h2>{meta}</section></div>'''
@@ -224,7 +273,7 @@ class Handler(BaseHTTPRequestHandler):
     def serve(self, head):
         url = urlsplit(self.path)
         path = url.path
-        data = self.server.catalog.data
+        data = dashboard_view(self.server.catalog.data)
         code = 200
         content = "text/html; charset=utf-8"
         if path == "/":
@@ -243,6 +292,7 @@ class Handler(BaseHTTPRequestHandler):
                     "runs": len(data["runs"]),
                     "checked": data.get("checked"),
                     "refreshed": data.get("refreshed"),
+                    "timezone": data["timezone"],
                     "issues": data["issues"],
                 }
             )

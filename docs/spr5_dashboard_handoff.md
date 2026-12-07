@@ -18,6 +18,10 @@ The terminal job receipt supplies the outcome, and the Quartus result supplies W
 
 The latest snapshot is retained in `~/.local/state/wppp-jobs/snapshot.json`. Refresh problems appear in the UI and at `/wppp-jobs/healthz`. The run list is also available at `/wppp-jobs/api/runs`. All endpoints are read-only.
 
+WPPP Jobs displays Chicago time with CST or CDT according to the date. The API and health response identify `America/Chicago` and include the numeric offset on timestamps. Source receipts keep their original timestamps.
+
+The board shows the median Quartus runtime of up to five distinct, recently completed full WPPP builds. Builds that finish with a timing failure count. A queued job shows a duration from start. Once Quartus starts, its estimated finish uses only builds completed by that start time, so another job finishing later cannot move its estimate. The API exposes the median and sample count as `typical_seconds` and `sample_count`, and each active full run has an `estimated_end` once it has a start and eligible history. Run `tools/wppp_dashboard/estimate_time.py --job JOB_ID` on SPR5 for the same estimate.
+
 ## Install or update on SPR5
 
 Run in Bash from the WPPP dashboard worktree. The development checkout used for the first deployment was `/research/yans3/gitdoc/wppp_spr5_dashboard`, branch `codex/wppp-spr5-dashboard`.
@@ -29,6 +33,7 @@ units="$HOME/.config/systemd/user"
 python3 -m unittest discover -s "$src" -v
 install -d "$dest/wppp" "$dest/main" "$units"
 install -m 0644 "$src/server.py" "$src/runs.py" "$src/app.css" "$dest/wppp/"
+install -m 0755 "$src/estimate_time.py" "$dest/wppp/"
 install -m 0644 "$src/index.html" "$src/home.py" "$dest/main/"
 install -m 0644 "$src/wppp-jobs.service" "$src/spr5-dashboards-home.service" "$units/"
 systemctl --user daemon-reload
@@ -37,6 +42,8 @@ systemctl --user restart wppp-jobs.service spr5-dashboards-home.service
 curl -fsS http://127.0.0.1:8788/healthz
 curl -fsS http://127.0.0.1:8789/
 ```
+
+The operator shortcut at `/research/yans3/gitdoc/m5_wppp_compile_runs/estimate_time.py` points to the installed executable at `~/.local/share/spr5-dashboards/wppp/estimate_time.py`.
 
 For first publication, inspect the current Serve handlers and listeners before claiming a route. Existing handlers persist across service updates.
 
