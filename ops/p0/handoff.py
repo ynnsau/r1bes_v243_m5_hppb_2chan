@@ -50,6 +50,7 @@ def stage(run_id, repo, receipt_path):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="action", required=True)
+    sub.add_parser("report", help="read the P0 dashboard summary for all dispatched runs")
     for action in ("stage", "submit", "status", "collect"):
         cmd = sub.add_parser(action)
         cmd.add_argument("run_id")
@@ -63,6 +64,10 @@ def main():
         elif action == "collect":
             cmd.add_argument("--dest", type=Path, required=True, help="parent directory for the run")
     args = parser.parse_args()
+    if args.action == "report":
+        subprocess.run([*SSH, HOST, "/usr/bin/python3 -EsB " + ROOT + "/control/dashboard/p0_report.py"],
+                       check=True)
+        return
     if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}", args.run_id):
         parser.error("use letters, digits, underscores or hyphens in a run ID")
     if args.action == "stage":

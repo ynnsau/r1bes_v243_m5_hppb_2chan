@@ -19,6 +19,8 @@ The default mode starts a full Quartus fit, applies the existing core setup WNS 
 
 ## Inspect or collect a run
 
+The [WPPP Jobs dashboard](https://janux-spr5-yans3.taild9b448.ts.net/wppp-jobs/) pulls P0 status once per minute. To read the same summary directly from SPR5, run `"$handoff" report`. On P0 the read-only reporter is `/home/yans3/Documents/wppp_p0/control/dashboard/p0_report.py`. It reads local receipts, Quartus logs and the user service state.
+
 ```bash
 "$handoff" status "$run_id"
 "$handoff" collect "$run_id" --dest /research/yans3/gitdoc/m5_wppp_compile_runs/p0-results
