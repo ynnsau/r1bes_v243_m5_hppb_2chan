@@ -6,6 +6,12 @@ in the relevant simulation README.
 
 ## 2026-12-06
 
+### HPPB FIFO and shared AXI fixes
+
+HPPB now reserves a FIFO slot for each accepted read until its line is dequeued for writing. The nested muxes hold stalled AR/AW grants and send R/B backpressure from the tagged leaf. In the original contention workload, all 320 HPPB lines and all 240 WPPP pushes completed with their expected data. The single-beat port keeps its existing fixed priority for fresh grants.
+
+SPR5 job 410553 passed the full simulation gate with 49 functional cases, one known range-head XFAIL and 64 workflow-tool tests. All 19 WPPP/HPPB cases passed, including the seven former failures and nine new cases. In separate source copies, job 410552 restored six faults individually and verified that each triggered the corresponding assertion. [Validation receipt](logs/validation/20261207T030515Z_2312568/validation.json) · [Fault checks](logs/axi_fault_injection_410552/checks.json) · [Test catalog](wppp_integration_sim/axi_contention/README.md)
+
 ### Concurrent WPPP and HPPB simulation
 
 SPR5 reproduced the migration FIFO overrun, stalled AR/AW payload changes and synthetic response loss on the original debug revision `942641f` (job 410544) and the last pre-ATC revision `b4784c1` (job 410546). An isolated FIFO credit trial (job 410545) completed the five-page migration alongside 240 cacheline pushes. The full simulation gate passed in job 410547, including three new functional controls and seven separately classified defect reproducers. [Results and test catalog](wppp_integration_sim/axi_contention/README.md)

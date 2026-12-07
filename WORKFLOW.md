@@ -35,7 +35,7 @@ tools/run_spr5.sh simulation sim-validate
 
 It includes workflow-tool tests, standalone full tests and maintained XFAIL
 classification, legacy integration full/stress, active WPPP/HPPB contention
-controls and reproducers, production ATC integration,
+controls and repaired-case regressions, production ATC integration,
 and directed ATC tests. Suites execute sequentially to protect shared simulator
 libraries. `sim-smoke`, focused cases, or a partial list of passing suites are
 useful development feedback but do not replace `sim-validate` for a changed

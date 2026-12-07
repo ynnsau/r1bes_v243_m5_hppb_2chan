@@ -208,6 +208,8 @@ cache mode, and `wppp_atc_directed_tb` exercises the translation subsystem. See
 [`wppp_integration_sim/README.md`](wppp_integration_sim/README.md) for the
 topology, maintained tests, and extension points.
 
+The active HPPB contention suite drives one WPPP engine and one migration engine through both arbitration levels. It checks FIFO reservation limits, stalled requests and responses, reset recovery and destination data. [Contention tests](wppp_integration_sim/axi_contention/README.md)
+
 ## Workflow Migration Boundary
 
 The simulation tiering, JSON evidence, fresh-report compile checks,

@@ -1,8 +1,12 @@
 # Concurrent cacheline push and hot-page migration
 
-The pre-ATC design can stop making migration progress while cacheline pushes finish. The clearest reproducer uses a five-page migration, a 240-cacheline WPPP hint, and a memory endpoint that keeps ARREADY, AWREADY and WREADY high on every traffic cycle.
+## Current behavior
 
-## Observations on SPR5
+HPPB reserves one of 256 FIFO slots each time its AXI read address is accepted. The slot stays reserved while the reply is in flight and while the returned line waits in the FIFO. An accepted write address moves the line to the W data register and frees the slot. A read and dequeue on the same edge leave the reservation count unchanged. A common AXI reset clears the reservations and cancels fabric transactions. HPPB drains any old data in its resetless FIFO before issuing reads for the next migration. [Migration RTL](../../hardware_test_design/common/hot_page_push/hot_page_push.sv)
+
+Each arbiter keeps the selected AR or AW owner through a stall. New requests use the existing port 0 priority. W follows the owner of the accepted AW until its single beat transfers. The R and B channels select their READY independently from the corresponding response ID. These changes add no pipeline stage. Continuous higher-priority requests can still delay a new lower-priority grant. [Mux RTL](../../hardware_test_design/common/axi_arbiter/axi_arbiter.sv)
+
+## Historical observations on SPR5
 
 | RTL used by Questa | HPPB alone | HPPB with WPPP under the same always-ready policy |
 | --- | --- | --- |
@@ -12,60 +16,38 @@ The pre-ATC design can stop making migration progress while cacheline pushes fin
 
 At the original debug revision WPPP won 111 write-address grants while HPPB was offering a write. At cycle 560 the generated HPPB FIFO was already full when read response 287 arrived. The model warned of overflow even with a simultaneous dequeue. It makes its output unknown after overflow. All accepted reads returned and the scoreboard observed another 512 cycles without an AXI transfer. The exact counts after overflow describe the vendor model. A board trace would be needed to attribute the historical incident. [Mixed-run transcript](logs/debug_942641f_repro/RUN_MUX_READY_BOTH.vsim.log)
 
-HPPB tests FIFO full and outstanding reads independently before issuing AR. The outstanding counter releases a slot as soon as R arrives, even though that cacheline still needs FIFO space until the write side takes it. HPPB keeps RREADY high. With AW held off and five pages offered, the stalled-write cases isolate the problem further. The 257th return is accepted into a full, 256-entry FIFO with no simultaneous dequeue, even with WPPP idle. [HPPB read admission and enqueue](../../hardware_test_design/common/hot_page_push/hot_page_push.sv) · [Generated FIFO configuration](../../hardware_test_design/common/ip/fifo/fifo_hppb.ip)
+The old HPPB checked FIFO full and outstanding reads independently. It stopped counting a read when R arrived, while the returned line still needed a FIFO slot. With AW held off and five pages offered, HPPB accepted a 257th return into the full FIFO even with WPPP idle. [HPPB read admission and enqueue](../../hardware_test_design/common/hot_page_push/hot_page_push.sv) · [Generated FIFO configuration](../../hardware_test_design/common/ip/fifo/fifo_hppb.ip)
 
 A simulation-only trial against `b4784c1` reserved FIFO capacity on AR acceptance and released it when the write side dequeued a line on an accepted AW. With arbitration identical, the trial copied all 320 migration lines and all 240 WPPP lines in the always-ready workload. It also drained both externally stalled-write cases. This gives a bounded regression for the first fix. [Trial results](logs/pre_atc_credit_trial/summary.json) · [Trial RTL diff](b4784c1-credit-trial.patch)
 
 The original debug build also predates the WPPP final-cacheline dequeue fix in `b4784c1`. The FIFO and mux defects reproduce after that fix as well. [Historical WPPP AR issue](../../BUG.md#wppp-ar-dequeue-001-final-hint-can-dequeue-before-ar-handshake)
 
-## Two independent mux behaviors
+In a separate single-page test on `942641f`, the mux changed a stalled HPPB read from address `0x100100`, ID `c04`, to WPPP address `0x300000`, ID `000`. It also changed the stalled AW. Both engines eventually drained in that case. A controlled leaf that withheld RREADY or BREADY lost its response because the mux tied both signals high. The original capture and historical replay instructions are in Git commit `13e34f2`.
 
-- **AR and AW can change under stall.** If HPPB is presented with VALID high and READY low, a newly valid WPPP request immediately takes over. Both leaf requests are stable. In the original debug RTL the read changed from address `0x100100`, ID `c04`, to `0x300000`, ID `000`, at cycle 14. The write changed from address `0x200000`, ID `c00`, to the WPPP address and ID at cycle 90. The single-page scoreboard still received every line after READY rose. A grant held from first presentation through handshake, or an elastic output stage, would enforce address stability. [Arbitration RTL](../../hardware_test_design/common/axi_arbiter/axi_arbiter.sv)
-- **R and B ignore leaf backpressure.** Each mux always asserts RREADY and BREADY. When a synthetic HPPB leaf withheld its ready, the fabric accepted one response and the leaf received zero, including after it reasserted ready. With ready leaves, three clients with the same local ID `035` correctly received reversed-order replies to wire IDs `035`, `835`, and `c35`. Today's WPPP and HPPB data engines tie their response ready high. A future stallable client requires tagged READY propagation or response buffering. [Response tests](mux_response_tb.sv)
+## Running the regression
 
-## Running the cases
-
-From the worktree root on SPR5, with the project's HPPB FIFO child HDL restored, run
+From this worktree with the project IP restored, run
 
 ```bash
 tools/run_spr5.sh simulation sim-axi-contention
 ```
 
-`sim-axi-controls` and `sim-axi-repro` are available individually and are included in `sim-validate`. The first expects exact PASS markers. The second records a separate XFAIL for each observed defect signature. A resolved defect yields XPASS for review. Fresh transcripts and JSON summaries are stored under `wppp_integration_sim/axi_contention/logs/` or in the corresponding validation run directory.
+All 19 cases require a functional PASS. The existing target `sim-axi-repro` runs the seven original failure scenarios with positive assertions. `sim-axi-controls` runs three controls and nine additional cases. Both targets are part of `sim-validate`. A failure, timeout or missing PASS marker fails validation.
 
-| Case | What it checks |
+| Cases | Required behavior |
 | --- | --- |
-| `RUN_MUX_ENGINES` | One 4 KiB HPPB migration alongside 32 WPPP cachelines, overlapped stalled AR and AW, W stalls, per-ID addresses, all 512 data bits, byte strobes, response counts and both completions. |
-| `RUN_MUX_READY_HPPB_ONLY` | Five-page migration with the same memory policy as the concurrent always-ready reproducer. |
-| `RUN_MUX_RESPONSE_ROUTING` | Nested tag encoding, ID restoration, payload and exclusive delivery for all three leaves. |
-| `RUN_MUX_READY_BOTH` | Five pages and 240 cacheline pushes. Requires full-FIFO write, observed WPPP precedence, successful WPPP completion and 512 quiet cycles with HPPB incomplete to reproduce. |
-| `RUN_MUX_AR_STALL`, `RUN_MUX_AW_STALL` | Observe each changed payload at a rising clock edge while READY stays low. Both engines must subsequently drain. |
-| `RUN_MUX_FIFO_CREDIT`, `RUN_MUX_FIFO_CREDIT_ALONE` | Hold off writes, delay and then stream read replies for accepted requests. Check the first excess FIFO write with WPPP active and idle. |
-| `RUN_MUX_RESPONSE_R_STALL`, `RUN_MUX_RESPONSE_B_STALL` | Withhold one leaf READY for three cycles, then check downstream and leaf handshake counts including the recovery window. |
+| `RUN_MUX_READY_BOTH`, `RUN_MUX_READY_HPPB_ONLY` | All 320 migration lines reach their destinations with memory always ready. The mixed test also requires all 240 cacheline pushes and observed write contention. |
+| `RUN_MUX_ENGINES`, `RUN_MUX_AR_STALL`, `RUN_MUX_AW_STALL` | Both engines overlap while memory stalls. Address, ID and user bits hold through acceptance on AR and AW. All 64 migration lines and 32 cacheline pushes drain. |
+| `RUN_MUX_FIFO_CREDIT`, `RUN_MUX_FIFO_CREDIT_ALONE` | Hold writes off, delay read replies, then stream them back. The FIFO must stay within capacity with WPPP active and idle. |
+| `RUN_MUX_CREDIT_BOUNDARY` | Accept 256 reads, return every line, hold off AW and confirm the FIFO is full. Accept one AW with W still blocked and require exactly one additional read. Then drain all 320 lines. |
+| `RUN_MUX_FIFO_RESET` | Apply a one-clock common reset with data queued, reads outstanding and AW stalled. Submit fresh page pairs on the first cycle out of reset. Verify the new destinations and every byte. |
+| `RUN_MUX_REPEAT_BATCH` | Finish a full five-page batch, immediately submit a second migration without reset, and reuse the IDs of two pages with new addresses and data. Both completion counts must advance. |
+| `RUN_MUX_RANDOM_1`, `RUN_MUX_RANDOM_2`, `RUN_MUX_RANDOM_3` | Each fixed seed drives all 16 HPPB slots (1,024 lines) and 97 WPPP lines with independent channel stalls and out-of-order R and B. Require full credit occupancy, simultaneous reserve/release and reordered returns for both engines. |
+| `RUN_MUX_RESPONSE_ROUTING`, `RUN_MUX_RESPONSE_R_STALL`, `RUN_MUX_RESPONSE_B_STALL` | Three leaves reuse the same local ID. Reversed-order replies must reach the selected leaf exactly once, including after it withholds READY. |
+| `RUN_MUX_REQUEST_NESTED` | Introduce all three contenders after HPPB has been presented. Release AR ahead of AW, then stall W for each owner. Verify payload and exclusive handshakes through both arbiters. |
+| `RUN_MUX_REQUEST_RESET` | Reset while AR/AW are stalled and again with W pending. A fresh owner must complete a read and a write after each reset. |
+| `RUN_MUX_RESPONSE_SPLIT` | R and B target different leaves concurrently. Rotate the blocked client, change unrelated READY signals, exercise local IDs zero through `3ff`, and transfer back-to-back replies. |
 
-The engine fixture instantiates one production WPPP v2 engine, one production HPPB engine with its generated show-ahead FIFO, and both production arbiters for one CXL port. It drives physical hints and migration address pairs directly. The AXI memory model returns address-derived data and acknowledges accepted writes. The HPPB control leaf is idle in engine cases. The response tests use controlled leaf drivers. The fixture models 1 ps of settling on request READY between the muxes and at the HPPB leaf. This filters repeated procedural default assignments in zero-delay Questa simulation within the 10 ns test clock. These cases exercise clock-edge behavior and omit the CXL hard IP, ATC and board.
+The bench connects the production engines and two production arbiters directly on one CXL port. Its memory model generates 512-bit data from each accepted read address. The scoreboard checks source and destination addresses, IDs, data, byte enables, handshakes and completion counts. The HPPB FIFO is the generated project IP. Tests enter at physical hints and migration page pairs; simulation scope ends at the AXI port.
 
-To replay a historical checkout, set `MUX_RTL_ROOT` to its absolute path when invoking `sim-axi-contention`. The test uses that checkout's production RTL and HPPB FIFO. For `942641f`, generate the historical WPPP IP simulation HDL with its original Quartus 24.3 descriptors in an SPR5 allocation, then run the current test harness:
-
-```bash
-# From the historical checkout's hardware_test_design, inside SPR5 Slurm
-module purge
-module load quartus/24.3
-for ip in common/ip/fifo/fifo_32w_73d.ip common/ip/fifo/fifo_128w_588d.ip ip/bram/w4096_d64.ip; do
-    qsys-generate "$ip" --simulation=VERILOG || exit 1
-done
-# From the worktree containing this test harness
-tools/run_spr5.sh simulation sim-axi-contention MUX_RTL_ROOT=/absolute/path/to/historical-checkout
-```
-
-The debug build uses the generated 32-entry hint FIFO and 128-entry WPPP write FIFO. Later revisions use their existing WPPP FIFO/LUT simulation models and the generated HPPB FIFO. The full validation gate always uses RTL from its own worktree.
-
-
-To repeat the credit experiment, use a disposable `b4784c1` checkout with its HPPB FIFO prepared. From the worktree containing this bench, run
-
-```bash
-trial_root=/absolute/path/to/disposable-b4784c1
-git -C "$trial_root" apply --unidiff-zero "$PWD/wppp_integration_sim/axi_contention/b4784c1-credit-trial.patch"
-tools/run_spr5.sh simulation sim-axi-controls MUX_RTL_ROOT="$trial_root" \
-    'CONTROLS=RUN_MUX_READY_BOTH RUN_MUX_FIFO_CREDIT RUN_MUX_FIFO_CREDIT_ALONE'
-```
+To replay the pre-fix expected-failure suite, use its harness from commit `13e34f2` in a separate worktree. Its README describes how to supply original hardware sources through `MUX_RTL_ROOT` and prepare historical IP. The maintained full gate always selects RTL from its own worktree.

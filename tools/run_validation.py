@@ -19,8 +19,8 @@ GATES = (
     ("sim-repro", "REPRO_LOG_DIR", 1, "xfail", "XFAIL"),
     ("sim-integration-full", "FULL_LOG_DIR", 5, "pass", "PASS"),
     ("sim-integration-stress", "STRESS_LOG_DIR", 4, "pass", "PASS"),
-    ("sim-axi-controls", "AXI_CONTROL_LOG_DIR", 3, "pass", "PASS"),
-    ("sim-axi-repro", "AXI_REPRO_LOG_DIR", 7, "xfail", "XFAIL"),
+    ("sim-axi-controls", "AXI_CONTROL_LOG_DIR", 12, "pass", "PASS"),
+    ("sim-axi-repro", "AXI_REPRO_LOG_DIR", 7, "pass", "PASS"),
     ("sim-integration-atc", "ATC_LOG_DIR", 1, "pass", "PASS"),
     ("sim-atc-directed", "ATC_DIRECTED_LOG_DIR", 13, "pass", "PASS"),
 )

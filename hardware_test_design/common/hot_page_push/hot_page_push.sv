@@ -74,14 +74,39 @@ logic [63:0]    curr_outstanding_wreq_cnt;
 
 // HPPB FIFO
     logic fifo_wrreq, fifo_rdreq, fifo_full, fifo_empty;
-    logic [($clog2(MIG_GRP_SIZE)-1) + 518:0] fifo_rdata, fifo_wdata;
+    // The generated port has room for five page bits, six offset bits and 512 data bits.
+    logic [522:0] fifo_rdata, fifo_wdata;
+
+    // An accepted read owns a slot through its returned line's FIFO dequeue.
+    // fifo_hppb is a 256-entry show-ahead FIFO with no reset port.
+    localparam int FIFO_DEPTH = 256;
+    logic [$clog2(FIFO_DEPTH+1)-1:0] reserved_lines;
+    logic draining_fifo, read_accepted, write_addr_accepted;
+    assign read_accepted = hppb_axi_r_ch.arvalid && hppb_axi_r_ch.arready;
+    assign write_addr_accepted = hppb_axi_w_ch.awvalid && hppb_axi_w_ch.awready;
+    assign fifo_rdreq = draining_fifo ? !fifo_empty : write_addr_accepted;
+
+    always_ff @(posedge axi4_mm_clk) begin
+        if (!axi4_mm_rst_n) begin
+            reserved_lines <= '0;
+            draining_fifo <= 1'b1;
+        end else begin
+            if (fifo_empty)
+                draining_fifo <= 1'b0;
+            case ({read_accepted, write_addr_accepted})
+                2'b10: reserved_lines <= reserved_lines + 1'b1;
+                2'b01: reserved_lines <= reserved_lines - 1'b1;
+                default: ;
+            endcase
+        end
+    end
 
     fifo_hppb fifo_hppb_data (
-        .data  (fifo_wdata),  //   input,  width = 522,  fifo_input.datain
+        .data  (fifo_wdata),
         .wrreq (fifo_wrreq), //   input,    width = 1,            .wrreq
         .rdreq (fifo_rdreq), //   input,    width = 1,            .rdreq
         .clock (axi4_mm_clk), //   input,    width = 1,            .clk
-        .q     (fifo_rdata),     //  output,  width = 522, fifo_output.dataout
+        .q     (fifo_rdata),
         .full  (fifo_full),  //  output,    width = 1,            .full
         .empty (fifo_empty)  //  output,    width = 1,            .empty
     );
@@ -115,7 +140,7 @@ logic    mig_done_cnt_incr;
     endfunction
 
 
-    assign do_axi_read_work = (~fifo_full) & (rd_pg_num_change || new_rd_pg || (rd_pg_offset != '0));    // to stop the read until the dst finishes transferring this page?    
+    assign do_axi_read_work = !draining_fifo && (rd_pg_num_change || new_rd_pg || (rd_pg_offset != '0));
 
     always_ff @( posedge axi4_mm_clk ) begin
         if (!axi4_mm_rst_n) begin
@@ -144,7 +169,7 @@ logic    mig_done_cnt_incr;
                 new_rd_pg <= '1;
             end
 
-            if (hppb_axi_r_ch.arready & hppb_axi_r_ch.arvalid & ~rd_pg_num_change) begin
+            if (read_accepted) begin
                 rd_pg_offset <= rd_pg_offset + 1'b1;
                 new_rd_pg <= '0; // new as long as no reads have been accepted (non-zero value indicates rd_pg_offset == '0)
             end
@@ -179,22 +204,20 @@ logic    mig_done_cnt_incr;
         end
 
         set_rd_default();
-        fifo_wrreq = '0;
         unique case(state_rd)
             STATE_RD_ADDR: begin
-                hppb_axi_r_ch.arvalid = do_axi_read_work & ~rd_pg_num_change & (curr_outstanding_rreq_cnt < 256);  // only a valid request as long as the migration isn't stale (non-zero offset or new page), and there are spots
+                hppb_axi_r_ch.arvalid = do_axi_read_work && !rd_pg_num_change && reserved_lines < FIFO_DEPTH;
                 hppb_axi_r_ch.arid = {1'b0, rd_pg_num, rd_pg_offset};
                 hppb_axi_r_ch.aruser = {src_addr_base[rd_pg_num] >= 64'h0000008080000000, csr_aruser[4:0]};//{1'b1, csr_aruser[4:0]}; 
                 hppb_axi_r_ch.araddr = src_addr_base[rd_pg_num] + rd_pg_offset * 512/8;       // byte aligned address
             end
             default:;
         endcase
-        fifo_wdata = {hppb_axi_r_ch.rid[($clog2(MIG_GRP_SIZE)-1) + 6:0], hppb_axi_r_ch.rdata};
-        if (hppb_axi_r_ch.rready & (hppb_axi_r_ch.rvalid & hppb_axi_r_ch.rlast)) begin        // Assuming only one packet at a time, rlast?
-            fifo_wrreq = '1;
-        end
-
     end
+
+    assign fifo_wdata = {hppb_axi_r_ch.rid[$clog2(MIG_GRP_SIZE)+5:0], hppb_axi_r_ch.rdata};
+    assign fifo_wrreq = axi4_mm_rst_n && !draining_fifo && hppb_axi_r_ch.rvalid &&
+                        hppb_axi_r_ch.rready && hppb_axi_r_ch.rlast;
 
     
 
@@ -232,7 +255,7 @@ logic    mig_done_cnt_incr;
 
 
     // as long as the fifo has even one element, this should start
-    assign do_axi_write_work = ~fifo_empty;
+    assign do_axi_write_work = !draining_fifo && !fifo_empty;
 
     always_ff @(posedge axi4_mm_clk) begin
         if (!axi4_mm_rst_n) begin
@@ -267,7 +290,7 @@ logic    mig_done_cnt_incr;
                 end
             end
 
-            if (fifo_rdreq) axi_wdata_stored <= fifo_rdata[511:0];
+            if (write_addr_accepted) axi_wdata_stored <= fifo_rdata[511:0];
 
         end
     end
@@ -281,9 +304,9 @@ logic    mig_done_cnt_incr;
                 end
             end
             STATE_WR_ADDR: begin
-                if (hppb_axi_w_ch.awvalid & hppb_axi_w_ch.awready & ~(hppb_axi_w_ch.wvalid & hppb_axi_w_ch.wready)) begin
+                if (write_addr_accepted) begin
                     next_state_wr = STATE_WR_DATA;
-                end else if (~do_axi_write_work) begin  // should never even trigger, the only way WR is in STATE_WR_ADDR is if the FIFO wasn't empty in the previous cycle
+                end else if (!do_axi_write_work) begin
                     next_state_wr = STATE_WR_RESET;
                 end
             end
@@ -300,7 +323,6 @@ logic    mig_done_cnt_incr;
     logic [63:0] dst_addr_base_from_fifo;
     always_comb begin
         set_wr_default();
-        fifo_rdreq = '0;
         hppb_axi_w_ch.wdata = axi_wdata_stored;
         dst_addr_base_from_fifo = '0;
         unique case(state_wr)
@@ -311,12 +333,6 @@ logic    mig_done_cnt_incr;
                 hppb_axi_w_ch.awuser = {dst_addr_base_from_fifo >= 64'h0000008080000000, csr_awuser[4:0]};//csr_awuser; 
                 hppb_axi_w_ch.awid = {1'b0, fifo_rdata[($clog2(MIG_GRP_SIZE)-1) + 518:512]};
                 hppb_axi_w_ch.awaddr = dst_addr_base_from_fifo + fifo_rdata[517:512] * 512/8;       // byte aligned address
-                // fifo_rdreq only happens once when handshake occurs
-                fifo_rdreq = hppb_axi_w_ch.awready & ~fifo_empty;
-
-                hppb_axi_w_ch.wvalid = fifo_rdreq;
-                hppb_axi_w_ch.wlast = 1'b1;
-                hppb_axi_w_ch.wstrb = 64'hffffffffffffffff;
 
             end
             STATE_WR_DATA: begin

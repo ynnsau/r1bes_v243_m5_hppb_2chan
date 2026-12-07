@@ -39,7 +39,7 @@ competing sources of truth.
 | `CHANGE.md` | Completed source/tool/test outcomes | Current open-risk list |
 | `wppp_sim/README.md` | Test intent, interface, and maintained status | Production IP equivalence claim |
 | `wppp_integration_sim/README.md` | AXI integration topology, endpoint contracts, and integration cases | Full CXL-protocol coverage |
-| `wppp_integration_sim/axi_contention/README.md` | Active WPPP/HPPB traffic, pre-ATC reproductions and isolated FIFO credit trial | Board root-cause attribution |
+| `wppp_integration_sim/axi_contention/README.md` | Active WPPP/HPPB traffic, FIFO credits, nested AXI regression and historical failures | Board root-cause attribution |
 | Prefetch `README.md` | Stable module contracts and integration assumptions | Mutable regression evidence |
 | `docs/WPPP_ATC_CSR.md` | WPPP ATC software-visible register contract | Internal RTL microarchitecture |
 | `logs/validation/*/validation.json` | Complete simulation gate and input identity | Evidence for changed inputs |

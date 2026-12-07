@@ -23,8 +23,8 @@ completed outcomes belong in `CHANGE.md`.
 | [`WPPP-ATC-FILL-011`](#wppp-atc-fill-011-in-flight-lookup-can-allocate-duplicate-fill) | Fixed; regression | Cache capacity/correctness | `RUN_ATC_FILL_PHASES` |
 | [`WPPP-NCP-OVERFLOW-012`](#wppp-ncp-overflow-012-full-response-fifo-drops-prefetches) | Open; reproduced | Prefetch delivery/measurement | Isolated 512-line NCP-stall characterization |
 | [`WPPP-ATC-RAM-013`](#wppp-atc-ram-013-replacement-pointers-expand-into-registers) | Inference corrected | FPGA area/timing | Isolated Quartus 25.3 synthesis comparison |
-| [HPPB migration FIFO credits](wppp_integration_sim/axi_contention/README.md) | Open, reproduced before ATC | Migration completion and data | Generated FIFO overflows with concurrent cacheline pushes and an always-ready AXI endpoint |
-| [Shared AXI address and response backpressure](wppp_integration_sim/axi_contention/README.md#two-independent-mux-behaviors) | Open, reproduced before ATC | Protocol | Stalled outgoing AR/AW change owner. A synthetic stalled leaf can lose R/B. |
+| [HPPB migration FIFO credits](wppp_integration_sim/axi_contention/README.md) | Fixed, simulation verified | Migration completion and data | 256-slot boundary, concurrent migration and cacheline pushes, delayed replies and reset |
+| [Shared AXI address and response backpressure](wppp_integration_sim/axi_contention/README.md#current-behavior) | Fixed, simulation verified | Protocol | Contended AR/AW hold their owner. Stalled R/B reach the tagged client exactly once. |
 
 ## WPPP-AR-DEQUEUE-001: Final Hint Can Dequeue Before AR Handshake
 

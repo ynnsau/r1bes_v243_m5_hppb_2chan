@@ -108,7 +108,7 @@ clean-sim:
 	$(MAKE) -C wppp_integration_sim clean
 
 help:
-	@echo "  sim-axi-contention   active WPPP/HPPB arbitration controls and defect reproducers"
+	@echo "  sim-axi-contention   active WPPP/HPPB migration and AXI regressions"
 	@echo "WPPP validation and build targets"
 	@echo "  sim-smoke       two-test sanity regression"
 	@echo "  sim-focused     protocol/backpressure regression"
