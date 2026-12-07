@@ -6,6 +6,14 @@ in the relevant simulation README.
 
 ## 2026-12-07
 
+### P0 N+8 HPPB and ATC timing experiment
+
+HPPB captures the complete write packet from the FIFO head before issuing AW. A successful AW pops that head and returns one read credit. A stalled W holds its data. With a ready sink and a queued line, the next packet can be captured on the previous W handshake. The AXI credit-boundary test changes AWUSER while AW is stalled and checks both the old and the subsequent transfer.
+
+P0 v2 registers the number of hints discarded on a flush edge before the 64-bit statistics update. The counter reflects each event one core cycle later. The directed check discards 34 hints on the initial edge and checks consecutive valid and invalid arrivals during the sweep.
+
+The QSF records P0's Quartus 25.3.1 version stamp so the terminal source audit can compare the complete project against the simulation receipt.
+
 ### Eight-cycle ATC warm hit
 
 The 1 GiB cache captures complete bank rows before tag comparison and registers one winner per pair of ways. The translator samples the offset subtraction with the lookup. The timer payload and per-bank replacement pointers use synchronous inferred M20K RAMs. The directed gate checks the N+8 engine transfer, flush at every response boundary, and sustained bank traffic including replacement forwarding and duplicate-tag priority.

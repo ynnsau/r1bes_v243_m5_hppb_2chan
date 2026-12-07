@@ -309,7 +309,7 @@ module wppp_atc_directed_tb #(
     endtask
     task automatic flush_checks;
         logic [63:0] fill_before, miss_before;
-        logic [63:0] cancelled_before, va;
+        logic [63:0] cancelled_before, drops_before, invalid_before, va;
         // For default 440, exercise a timer slot beyond the old 8-bit sweep.
         if(TEST_LATENCY>300) begin
             while(dut.TRANSLATED.timer_ptr!=300) @(negedge clk);
@@ -328,10 +328,25 @@ module wppp_atc_directed_tb #(
         ready0=0; send_hint(64'h20000000,1);
         cycles(30);
         check(dut.TRANSLATED.hint_state==dut.TRANSLATED.HINT_EMIT,"blocked emit state not reached");
-        send_hint(64'h20000040,1); send_hint(64'h20000080,1); cycles(5);
-        fill_before=stats[4]; flush_cache(); ready0=1; cycles(2*TEST_LATENCY+20);
+        for (int i=0; i<32; i++) send_hint(64'h20000040,1);
+        cycles(5);
+        check(dut.TRANSLATED.hint_fifo_full,"flush accounting requires a full queue");
+        fill_before=stats[4]; drops_before=stats[10]; invalid_before=stats[6];
+        @(negedge clk);
+        flush_req=1; hint_valid=1; hint_address=64'h20000080; hint_count=1;
+        // First edge discards 32 queued + one active + one incoming.
+        @(negedge clk);
+        check(stats[10]==drops_before,"flush delta reached CSR before its accumulation edge");
+        // Still asserting the request when busy counts only the new arrival.
+        @(negedge clk);
+        check(stats[10]==drops_before+34,"maximum initial flush delta must be 34");
+        flush_req=0; hint_address=64'h20000081; // malformed arrival
+        @(negedge clk); hint_address=64'h20000080;
+        @(negedge clk); hint_valid=0; hint_count=0;
+        wait (!flush_busy); ready0=1; cycles(2*TEST_LATENCY+20);
         check(emissions==0 && stats[4]==fill_before,"flush leaked blocked or queued pre-engine work");
-        check(stats[10]>=4,"flush must account for blocked fragment plus queued hints");
+        check(stats[10]==drops_before+36 && stats[6]==invalid_before+1,
+              "flush delta lost, duplicated or counted an invalid hint");
         miss_before=stats[1]; send_hint(64'h20000000,1); cycles(30);
         check(stats[1]==miss_before+1 && emissions==0,"flushed cache entry must miss");
         settle(); send_hint(64'h20000000,1); cycles(30);

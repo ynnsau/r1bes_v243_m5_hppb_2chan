@@ -132,7 +132,7 @@ were reached. No internal cache/MSHR state is forced.
 | `RUN_ATC_MSHR` | Same-VPN coalescing, eight-way hashed-set saturation, counted rejection, reuse of a way freed during an outstanding lookup, and flush between reservation and payload write. |
 | `RUN_ATC_REPLACEMENT` | Nine competing tags in one eight-way set, round-robin eviction/reinsertion, separate bank and high VA-tag bits. |
 | `RUN_ATC_RANGE` | Full-page exact fit, one-byte-short rejection at a page end, zero/overflow windows, invalid offset, malformed VA, and the 2^48 endpoint. |
-| `RUN_ATC_FLUSH` | Pending misses in timer slots above 255, arriving hints during sweep, blocked/queued fragments, cancellation accounting, flush at timer read-ahead and at expiry, and subsequent cache miss. |
+| `RUN_ATC_FLUSH` | Pending misses in timer slots above 255, arriving hints during sweep, blocked/queued fragments, cancellation accounting, flush at timer read-ahead and at expiry, and subsequent cache miss. Checks the maximum 34-hint initial discard, consecutive busy-cycle drops, invalid arrivals and the one-cycle counter update. |
 | `RUN_ATC_PRESSURE` | Selected-engine backpressure, 32-entry decoded FIFO overflow/drop counts, ordered recovery, and independent other-engine readiness. |
 | `RUN_ATC_STATS_CDC` | Held multiword snapshots across unrelated clocks, bit/word coherence, and actual hit/miss/fill counters. |
 | `RUN_ATC_HINT_ABI` | Paper field order, zero-address slots, maximum count, unaligned/zero-count rejection, overlapping/off-page writes, and explicit packed-format compatibility. |

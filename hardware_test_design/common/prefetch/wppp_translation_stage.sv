@@ -178,6 +178,9 @@ module wppp_translation_stage #(
             logic [63:0] mshr_admission_drop_count;
             logic [63:0] timer_drop_count;
             logic [63:0] flush_hint_drop_count;
+            // A new sweep can cancel 32 queued hints, one active hint and
+            // one valid arrival. Later sweep cycles can discard one arrival.
+            logic [5:0] flush_drop_delta;
             logic [63:0] mshr_flush_cancel_count;
             logic [63:0] hint_fifo_full_cycle_count;
             logic [63:0] timer_full_cycle_count;
@@ -398,6 +401,20 @@ module wppp_translation_stage #(
                 .flush_done(cache_flush_done)
             );
 
+            always_ff @(posedge clk) begin
+                if (!rst_n) begin
+                    flush_drop_delta <= '0;
+                    flush_hint_drop_count <= '0;
+                end else begin
+                    if (flush_req_i && !cache_flush_busy)
+                        flush_drop_delta <= hint_fifo_occupancy + 6'(hint_state != HINT_IDLE)
+                            + 6'(hint_push_req && !hint_format_invalid);
+                    else
+                        flush_drop_delta <= 6'(cache_flush_busy && hint_push_req && !hint_format_invalid);
+                    flush_hint_drop_count <= flush_hint_drop_count + 64'(flush_drop_delta);
+                end
+            end
+
             assign flush_busy_o = cache_flush_busy;
 
             always_comb begin
@@ -457,7 +474,6 @@ module wppp_translation_stage #(
                     hint_fifo_drop_count <= '0;
                     mshr_admission_drop_count <= '0;
                     timer_drop_count <= '0;
-                    flush_hint_drop_count <= '0;
                     mshr_flush_cancel_count <= '0;
                     hint_fifo_full_cycle_count <= '0;
                     timer_full_cycle_count <= '0;
@@ -491,11 +507,6 @@ module wppp_translation_stage #(
                         lookup_saw_matching_fill <= 1'b0;
 
                         if (flush_req_i && !cache_flush_busy) begin
-                            flush_hint_drop_count <= flush_hint_drop_count +
-                                64'(hint_fifo_occupancy) +
-                                ((hint_state == HINT_IDLE) ? 64'd0 : 64'd1) +
-                                ((hint_push_req && !hint_format_invalid) ?
-                                    64'd1 : 64'd0);
                             mshr_flush_cancel_count <=
                                 mshr_flush_cancel_count + 64'(mshr_occupancy);
                             mshr_occupancy <= '0;
@@ -516,10 +527,6 @@ module wppp_translation_stage #(
                             timer_valid[TIMER_PTR_W'(aux_flush_index)] <= 1'b0;
                         end
 
-                        if (hint_push_req && !hint_format_invalid &&
-                            !(flush_req_i && !cache_flush_busy)) begin
-                            flush_hint_drop_count <= flush_hint_drop_count + 1'b1;
-                        end
                     end else begin
                         aux_flush_index <= '0;
                         // A fill can retire its MSHR after this lookup sampled
