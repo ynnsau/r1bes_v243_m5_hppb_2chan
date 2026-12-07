@@ -161,6 +161,12 @@ the next lookup for the same hint at N+7, or for a queued new hint at N+8.
 
 ## Active Gaps
 
+- Separate hot-page migration timing follow-up. The two-bank five-cycle fit
+  (410528) measured −2.337 ns from the migration counter to the destination
+  address capture enable. Pipeline the availability indication together with
+  its source/destination addresses, then check consecutive migration events
+  for loss or duplication. See the [measured path](logs/timing_1g_2bank_410528.xqd37d/expanded/non_atc.rpt)
+  and [address handler](hardware_test_design/common/hot_page_push/hot_page_addr_handler.sv).
 - The production translation stage rejects an out-of-range PA fragment before
   engine admission. The standalone direct-engine range-head reproducer remains
   relevant to legacy/direct users of the engine interface.
