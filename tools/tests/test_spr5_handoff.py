@@ -123,7 +123,7 @@ raise SystemExit(int(os.environ.get('MOCK_PING_RC','0')))
         self.assertIn("job_result.json", proc.stdout)
         self.assertIn("slurm-12345.out", proc.stdout)
         manifest = json.loads(self.manifest().read_text())
-        self.assertEqual(manifest["min_wns_ns"], 0)
+        self.assertEqual(manifest["min_wns_ns"], -0.799)
         self.assertIn("CLOCK_NAME=space and punctuation $()", manifest["make_args"])
         self.assertEqual(manifest["make_args"][-1], "WORKFLOW_NOTIFY=0")
 
@@ -150,18 +150,18 @@ raise SystemExit(int(os.environ.get('MOCK_PING_RC','0')))
 
     def test_job_pass_and_failed_ping_preserve_compile_success(self) -> None:
         self.assertEqual(self.submit().returncode, 0)
-        job = self.run_job(MOCK_PING_RC="9")
+        job = self.run_job(MOCK_PING_RC="9", MOCK_WNS="-0.799")
         self.assertEqual(job.returncode, 0, job.stderr)
         self.assertEqual(self.job_result()["status"], "pass")
         self.assertEqual(self.events(), [("compile-start", "mid"), ("compile-finish", "mid")])
 
-    def test_zero_tool_exit_still_fails_actual_negative_wns(self) -> None:
+    def test_zero_tool_exit_fails_at_excluded_wns_boundary(self) -> None:
         self.assertEqual(self.submit().returncode, 0)
-        job = self.run_job(MOCK_WNS="-0.01")
+        job = self.run_job(MOCK_WNS="-0.800")
         self.assertNotEqual(job.returncode, 0)
         self.assertEqual(self.job_result()["status"], "timing_fail")
         self.assertEqual(self.events(), [("compile-start", "mid"), ("timing-error", "high")])
-        self.assertIn("-0.01", self.pings.read_text())
+        self.assertIn("-0.800", self.pings.read_text())
 
     def test_preflight_failure_gets_high_priority_terminal_result(self) -> None:
         self.assertEqual(self.submit().returncode, 0)

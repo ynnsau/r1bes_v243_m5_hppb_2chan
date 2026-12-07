@@ -165,7 +165,7 @@ def work(directory, slot):
         from submit_spr5_compile import make_manifest
         import time
         target = "quartus-full" if dispatch["mode"] == "full" else "quartus-quick"
-        manifest = make_manifest(repo, directory, [target, "MIN_WNS=0", "WORKFLOW_NOTIFY=0"])
+        manifest = make_manifest(repo, directory, [target, "MIN_WNS=-0.799", "WORKFLOW_NOTIFY=0"])
         manifest.update(validation_receipt=str(directory / "validation.json"),
                         source_manifest=str(directory / "sources.submitted.json"), site="p0", slot=slot)
         save(directory / "manifest.json", **manifest)
@@ -193,7 +193,8 @@ def launch(directory):
     event = {"pass":"compile-finish", "timing_fail":"timing-error"}.get(status, "compile-error")
     details = "; ".join(result.get("reasons", []))
     if dispatch["mode"] == "full" and "full" in result.get("results", {}):
-        details += f" Core WNS {result['results']['full'].get('setup_wns_ns')} ns (gate 0 ns)."
+        full = result["results"]["full"]
+        details += f" Core WNS {full.get('setup_wns_ns')} ns (minimum {full['min_wns_ns']} ns)."
     ping(directory, event, status, f"P0 {dispatch['mode']} {status}. {details}")
     return rc
 

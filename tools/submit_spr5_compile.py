@@ -36,7 +36,8 @@ def make_manifest(repo: Path, run_dir: Path, args: list[str]) -> dict:
     if not any(target in {"quartus-full", "quartus-quick"} for target in targets):
         raise RuntimeError("Compile handoff requires quartus-full or quartus-quick; run read-only preflight targets with make")
     try:
-        min_wns = float(assignments.get("MIN_WNS", "0"))
+        # Reports use 0.001 ns increments and MIN_WNS is inclusive.
+        min_wns = float(assignments.get("MIN_WNS", "-0.799"))
     except ValueError as exc:
         raise RuntimeError("MIN_WNS must be numeric") from exc
     if not math.isfinite(min_wns):

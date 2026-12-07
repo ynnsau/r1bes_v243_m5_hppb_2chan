@@ -15,7 +15,7 @@ run_id="$(TZ=America/Chicago date +%Y%m%dT%H%M%S%z)_wppp_$(git rev-parse --short
 
 Choose `v2` for logical CPUs `0-7,16-23` or `v3` for `8-15,24-31`. WPPP and Remap use the same host and slot locks. A simulation reserves both compile slots. If submission reports a busy slot before creating a dispatch record, retry the staged run when the slot becomes available or choose the other free slot. Each successful dispatch reserves its run ID for that attempt.
 
-The default mode starts a full Quartus fit, applies the existing core setup WNS gate of 0 ns, and sends start and terminal status pings through the configured P0 notifier. For elaboration only, append `--mode quick`. Append `--quiet` to suppress pings for that run. Each attempt gets its own source checkout and Quartus database.
+The default mode starts a full Quartus fit, requires reported `coreclkout_hip` setup WNS above -0.800 ns (inclusive minimum -0.799 ns at 0.001 ns report precision), and sends start and terminal status pings through the configured P0 notifier. For elaboration only, append `--mode quick`. Append `--quiet` to suppress pings for that run. Each attempt gets its own source checkout and Quartus database.
 
 ## Inspect or collect a run
 

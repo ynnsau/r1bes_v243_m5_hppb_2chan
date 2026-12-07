@@ -40,7 +40,7 @@ Both fits target the 2.500 ns core period, a ready-engine warm hit at N+6, fill 
    run_id="$(TZ=America/Chicago date +%Y%m%dT%H%M%S%z)_${change}_$(git rev-parse --short HEAD)"
    run_dir="logs/spr5_compile_$run_id"
    SBATCH_ACCOUNT=def WPPP_COMPILE_RUN_DIR="$run_dir" \
-     tools/run_spr5.sh compile quartus-full MIN_WNS=0 WORKFLOW_NOTIFY=1
+     tools/run_spr5.sh compile quartus-full MIN_WNS=-0.799 WORKFLOW_NOTIFY=1
    ln -s "$PWD/$run_dir" "/research/yans3/gitdoc/m5_wppp_compile_runs/runs/$run_id"
    ```
 

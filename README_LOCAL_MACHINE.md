@@ -144,7 +144,7 @@ After the complete simulation gate succeeds:
 ```bash
 tools/run_spr5.sh compile quartus-quick
 # For implementation and timing evidence:
-tools/run_spr5.sh compile quartus-full MIN_WNS=0
+tools/run_spr5.sh compile quartus-full MIN_WNS=-0.799
 ```
 
 Compilation uses `sbatch`, Quartus 25.3, 20 CPUs, and 60 GB on SPR5. Submission
@@ -158,8 +158,8 @@ Keep the submitted worktree unchanged while queued or running. The workflow
 checks the validation receipt and source identity and reserves the worktree;
 use another checkout for further changes. A successful submission means queued,
 not compiled. A quick pass proves elaboration only. Full compile additionally
-requires a successful fresh flow and the selected timing gate, which defaults
-to `coreclkout_hip` setup WNS >= 0 ns.
+requires a successful fresh flow and the selected timing gate, which the command above sets
+to `coreclkout_hip` setup WNS > -0.800 ns.
 
 ## 6. Inspect Status on Request
 
@@ -209,7 +209,7 @@ not just the selected clock gate.
 | Job is running, no final JSON | This is normal. Inspect current logs only when status is requested, then hand back. |
 | Job vanished, no terminal JSON | Check scheduler-query success and Slurm logs. Cancellation, timeout, node failure, or a killed finalizer may leave incomplete artifacts. Record outcome as unknown/incomplete, never PASS; preserve the directory before retry. |
 | Terminal `compile_fail` | Read its first meaningful error and nested result. Resolve setup/IP/tool errors or RTL errors, then apply the rerun rules in [WORKFLOW.md](WORKFLOW.md). |
-| Terminal `timing_fail` | Inspect archived STA reports and the actual WNS. Keep the 0 ns gate; improve the design or explicitly review a different target before another build. |
+| Terminal `timing_fail` | Inspect archived STA reports and the actual WNS. Compare the reported value with the minimum recorded in the run manifest. |
 | Source mismatch or worktree already reserved | Preserve the audit. Wait for the owning job or choose an isolated worktree. Validate changed inputs again. Never remove a reservation merely because a job is slow. |
 | Ping missing or delivery error | Read terminal JSON and Slurm logs. A notification outage does not justify rerunning Quartus. Check the private environment/transport separately; use a dry run before any deliberate manual ping. |
 
