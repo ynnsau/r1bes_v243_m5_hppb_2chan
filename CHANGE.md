@@ -6,6 +6,10 @@ in the relevant simulation README.
 
 ## 2026-12-06
 
+### Concurrent WPPP and HPPB simulation
+
+SPR5 reproduced the migration FIFO overrun, stalled AR/AW payload changes and synthetic response loss on the original debug revision `942641f` (job 410544) and the last pre-ATC revision `b4784c1` (job 410546). An isolated FIFO credit trial (job 410545) completed the five-page migration alongside 240 cacheline pushes. The full simulation gate passed in job 410547, including three new functional controls and seven separately classified defect reproducers. [Results and test catalog](wppp_integration_sim/axi_contention/README.md)
+
 ### Six-cycle WPPP hit
 
 The two-bank 1 GiB variant precomputes page-fragment bounds during lookup,

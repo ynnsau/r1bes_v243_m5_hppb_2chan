@@ -1,6 +1,6 @@
 # Known WPPP Bugs and Contract Risks
 
-Last updated: 2026-10-15 local time.
+Last updated 2026-12-06.
 
 This is the issue/status index. Stable behavior belongs in the prefetch module
 contract, test definitions belong in the relevant simulation README, and
@@ -23,6 +23,8 @@ completed outcomes belong in `CHANGE.md`.
 | [`WPPP-ATC-FILL-011`](#wppp-atc-fill-011-in-flight-lookup-can-allocate-duplicate-fill) | Fixed; regression | Cache capacity/correctness | `RUN_ATC_FILL_PHASES` |
 | [`WPPP-NCP-OVERFLOW-012`](#wppp-ncp-overflow-012-full-response-fifo-drops-prefetches) | Open; reproduced | Prefetch delivery/measurement | Isolated 512-line NCP-stall characterization |
 | [`WPPP-ATC-RAM-013`](#wppp-atc-ram-013-replacement-pointers-expand-into-registers) | Inference corrected | FPGA area/timing | Isolated Quartus 25.3 synthesis comparison |
+| [HPPB migration FIFO credits](wppp_integration_sim/axi_contention/README.md) | Open, reproduced before ATC | Migration completion and data | Generated FIFO overflows with concurrent cacheline pushes and an always-ready AXI endpoint |
+| [Shared AXI address and response backpressure](wppp_integration_sim/axi_contention/README.md#two-independent-mux-behaviors) | Open, reproduced before ATC | Protocol | Stalled outgoing AR/AW change owner. A synthetic stalled leaf can lose R/B. |
 
 ## WPPP-AR-DEQUEUE-001: Final Hint Can Dequeue Before AR Handshake
 

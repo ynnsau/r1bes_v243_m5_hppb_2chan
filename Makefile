@@ -25,6 +25,10 @@ sim-integration-atc:
 sim-atc-directed:
 	$(MAKE) -C wppp_integration_sim sim-atc-directed WORKFLOW_NOTIFY=$(WORKFLOW_NOTIFY) JOBS=$(JOBS)
 
+.PHONY: sim-axi-contention sim-axi-controls sim-axi-repro
+sim-axi-contention sim-axi-controls sim-axi-repro:
+	$(MAKE) -C wppp_integration_sim/axi_contention $@
+
 # Sequential suites plus content-bound evidence for asynchronous compilation.
 sim-validate:
 	python3 tools/run_validation.py --jobs $(JOBS) --notify $(WORKFLOW_NOTIFY)
@@ -104,6 +108,7 @@ clean-sim:
 	$(MAKE) -C wppp_integration_sim clean
 
 help:
+	@echo "  sim-axi-contention   active WPPP/HPPB arbitration controls and defect reproducers"
 	@echo "WPPP validation and build targets"
 	@echo "  sim-smoke       two-test sanity regression"
 	@echo "  sim-focused     protocol/backpressure regression"

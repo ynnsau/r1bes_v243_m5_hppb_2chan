@@ -1,0 +1,32 @@
+QUESTA ?= ../../tools/questa.sh
+JOBS ?= 4
+MUX_RTL_ROOT ?= $(abspath ../..)
+export MUX_RTL_ROOT
+RUN_STAMP := $(shell date -u +%Y%m%dT%H%M%SZ)
+AXI_CONTROL_LOG_DIR ?= logs/controls_$(RUN_STAMP)
+AXI_REPRO_LOG_DIR ?= logs/repro_$(RUN_STAMP)
+WORKFLOW_NOTIFY ?= 0
+SIM_LOG_DIR ?= logs/manual
+SIM_RUN_NAME ?= manual
+SIM_WLF ?= 0
+TOP = $(if $(findstring RUN_MUX_RESPONSE,$(SIM_PLUSARGS)),mux_response_tb,mux_engines_tb)
+RUNNERS = ../../wppp_sim/tools
+COMMON = --jobs $(JOBS) --notify $(WORKFLOW_NOTIFY) --notify-tool ../../tools/send_workflow_ping.py
+CONTROLS = RUN_MUX_ENGINES RUN_MUX_READY_HPPB_ONLY RUN_MUX_RESPONSE_ROUTING
+REPRO = RUN_MUX_READY_BOTH RUN_MUX_AR_STALL RUN_MUX_AW_STALL RUN_MUX_FIFO_CREDIT RUN_MUX_FIFO_CREDIT_ALONE RUN_MUX_RESPONSE_R_STALL RUN_MUX_RESPONSE_B_STALL
+
+.PHONY: sim-axi-contention sim-axi-controls sim-axi-repro compile sim
+sim-axi-contention: sim-axi-controls sim-axi-repro
+
+compile:
+	$(QUESTA) -c -do "onerror {quit -code 2 -f}; do compile.tcl; quit -f"
+
+sim-axi-controls: compile
+	python3 $(RUNNERS)/run_regression.py $(COMMON) --suite-name wppp-hppb-axi --profile focused --log-dir $(AXI_CONTROL_LOG_DIR) $(CONTROLS)
+
+sim-axi-repro: compile
+	python3 $(RUNNERS)/run_repro.py $(COMMON) --log-dir $(AXI_REPRO_LOG_DIR) $(foreach r,$(REPRO),'$(r)::WPPP_REPRODUCED: $(r)')
+
+sim:
+	@mkdir -p $(SIM_LOG_DIR)
+	$(QUESTA) -c -do "set TOP_LEVEL $(TOP); set VSIM_PLUSARGS {$(SIM_PLUSARGS)}; set SIM_RUN_NAME {$(SIM_RUN_NAME)}; set SIM_LOG_DIR {$(SIM_LOG_DIR)}; set SIM_WLF $(SIM_WLF); do ../sim/sim.tcl; quit -f"

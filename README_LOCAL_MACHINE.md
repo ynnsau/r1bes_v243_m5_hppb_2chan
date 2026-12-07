@@ -116,7 +116,7 @@ The module's default `questa_fse` executable fails license checkout on SPR5.
 Do not replace the full-edition launcher with bare `vsim`.
 
 The gate runs tool tests, standalone full/reproducer suites, legacy integration
-full/stress suites, production ATC integration, and directed ATC tests. Suites
+full/stress suites, WPPP/HPPB contention controls and reproducers, production ATC integration, and directed ATC tests. Suites
 compile sequentially; independent cases within a suite can run in parallel.
 The standalone engine uses behavioral FIFO/LUT models; production ATC cases
 use generated cache RAM/FIFO models. See the

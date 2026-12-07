@@ -1,0 +1,19 @@
+--- a/hardware_test_design/common/hot_page_push/hot_page_push.sv
++++ b/hardware_test_design/common/hot_page_push/hot_page_push.sv
+@@ -78,0 +79,13 @@
++
++    logic [8:0] reserved_lines;
++    always_ff @(posedge axi4_mm_clk) begin
++        if (!axi4_mm_rst_n)
++            reserved_lines <= '0;
++        else case ({hppb_axi_r_ch.arvalid && hppb_axi_r_ch.arready,
++                    fifo_rdreq && hppb_axi_w_ch.awvalid})
++            2'b10: reserved_lines <= reserved_lines + 1'b1;
++            2'b01: reserved_lines <= reserved_lines - 1'b1;
++            default: ;
++        endcase
++    end
++
+@@ -185 +198 @@
+-                hppb_axi_r_ch.arvalid = do_axi_read_work & ~rd_pg_num_change & (curr_outstanding_rreq_cnt < 256);  // only a valid request as long as the migration isn't stale (non-zero offset or new page), and there are spots
++                hppb_axi_r_ch.arvalid = do_axi_read_work & ~rd_pg_num_change & (reserved_lines < 256);  // only a valid request as long as the migration isn't stale (non-zero offset or new page), and there are spots

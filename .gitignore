@@ -51,3 +51,8 @@ wppp_integration_sim/*.wlf
 # Workflow run artifacts
 logs/
 .workflow/
+
+wppp_integration_sim/axi_contention/build/
+wppp_integration_sim/axi_contention/modelsim.ini
+wppp_integration_sim/axi_contention/transcript
+wppp_integration_sim/axi_contention/*.wlf

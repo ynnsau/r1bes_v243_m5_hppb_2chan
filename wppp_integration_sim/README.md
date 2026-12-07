@@ -4,6 +4,8 @@ This directory verifies the full WPPP data path at the AXI boundary without
 modeling the CXL wire protocol. It is separate from `wppp_sim`, so the existing
 standalone pipeline cases and known-defect reproducers remain unchanged.
 
+The [active WPPP/HPPB contention suite](axi_contention/README.md) drives both engines through the nested production arbiters on one CXL port.
+
 ## Wrapping Level
 
 The DUT wrapper keeps the production logic that determines WPPP behavior:
