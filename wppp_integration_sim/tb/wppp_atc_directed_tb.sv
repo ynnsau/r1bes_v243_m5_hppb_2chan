@@ -5,8 +5,8 @@
 module wppp_atc_directed_tb #(
     parameter int TEST_LATENCY = 440
 );
-    localparam int WARM_HIT_CYCLES = 8;
-    localparam int LOOKUP_TO_MISS = 6;
+    localparam int WARM_HIT_CYCLES = 10;
+    localparam int LOOKUP_TO_MISS = 7;
     logic clk = 0;
     always #1.25 clk = ~clk;
     logic rst_n = 0;
@@ -306,6 +306,18 @@ module wppp_atc_directed_tb #(
         send_hint(64'h20000fc0,1); cycles(20);
         check(emissions==3 && stats[5]==old_reject+1,
               "a window ending one byte short must reject the last cache line");
+        // The cursor has advanced by the time the range comparator runs.
+        // Warm both pages, then accept each side of a split independently.
+        send_hint(64'h20001000,1); settle();
+        old_reject=stats[5];
+        pa_start=64'h10001000; pa_span=128;
+        send_hint(64'h20000fc0,3,1); cycles(40);
+        expect_fragment(3,64'h10001000,2,1);
+        pa_start=64'h10000fc0; pa_span=64;
+        send_hint(64'h20000fc0,3,0); cycles(40);
+        expect_fragment(4,64'h10000fc0,1,0);
+        check(emissions==5 && stats[5]==old_reject+2,
+              "split hint must carry its own range result, address and count");
     endtask
     task automatic flush_checks;
         logic [63:0] fill_before, miss_before;
@@ -400,11 +412,11 @@ module wppp_atc_directed_tb #(
                                         dut.TRANSLATED.cache_lookup_ready));
             // Sample handshakes at rising edges, before nonblocking updates.
             for (int edge_offset = 0; edge_offset < WARM_HIT_CYCLES; edge_offset++) begin
-                check(!out_valid, "engine accepted the warm lookup before N+8");
+                check(!out_valid, "engine accepted the warm lookup before N+10");
                 @(posedge clk);
             end
             check(out_valid && out_sel == i[0] && out_address == va-translation_offset &&
-                  out_count == 2, "wrong or missing engine transfer at N+8");
+                  out_count == 2, "wrong or missing engine transfer at N+10");
         end
         cycles(2);
         check(emissions == 4, "warm lookups must emit exactly once");
@@ -596,7 +608,7 @@ endmodule
 // Exercise one lookup per edge directly at the two-bank cache, independently
 // of the translator FSM's single-fragment issue rate.
 module wppp_atc_bank_stream_tb;
-    localparam int RESPONSE_EDGE = 6; // sampling edge after N+5 register update
+    localparam int RESPONSE_EDGE = 7; // sampling edge after N+6 register update
     logic clk = 0, rst_n = 0, lookup_valid = 0, insert_valid = 0;
     logic [35:0] lookup_vpn = 0, insert_vpn = 0;
     logic [39:0] insert_ppn = 0, lookup_rsp_ppn;

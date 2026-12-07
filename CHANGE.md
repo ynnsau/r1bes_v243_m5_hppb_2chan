@@ -6,6 +6,10 @@ in the relevant simulation README.
 
 ## 2026-12-07
 
+### Ten-cycle ATC warm hit
+
+Starting from the eight-cycle build, each bank registers its final way selection before the shared bank mux. The translator captures fragment addresses and length before the PA range comparisons. A ready engine samples the warm hit at N+10. The range test applies two windows to a cross-page hint so each side of the split is independently accepted and rejected.
+
 ### Eight-cycle ATC warm hit
 
 The 1 GiB cache captures complete bank rows before tag comparison and registers one winner per pair of ways. The translator samples the offset subtraction with the lookup. The timer payload and per-bank replacement pointers use synchronous inferred M20K RAMs. The directed gate checks the N+8 engine transfer, flush at every response boundary, and sustained bank traffic including replacement forwarding and duplicate-tag priority.

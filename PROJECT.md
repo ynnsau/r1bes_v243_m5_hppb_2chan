@@ -145,18 +145,20 @@ a fixed-offset translation-cache emulator, with the following boundaries:
 | Two 64 KiB command regions with private 64-byte thread slots (p. 8) | WPPP snoops one globally configured 4 KiB page; no process association or per-source isolation. |
 | PASID-tagged ATC and ATS over CXL.io (p. 7) | One fixed-offset address space, `PA = VA - offset`; no PASID, ATS requester, or arbitrary page mappings. |
 | Four banks, 16K sets per bank, eight ways, 2 GiB reach (p. 8) | This 1 GiB variant uses 2 banks and 16K sets per bank. Tags omit PASID. Round-robin replacement and 256 MSHRs are implementation choices. |
-| Three-cycle hit and average 1.1 us ATS service (p. 8) | With engine ready, accepted lookup at edge N reaches engine acceptance at N+8. Miss service is fixed at 440 cycles plus one RAM commit cycle; it does not model ATS variability. The shared FSM is not four concurrent lookup lanes. |
+| Three-cycle hit and average 1.1 us ATS service (p. 8) | With engine ready, accepted lookup at edge N reaches engine acceptance at N+10. Miss service is fixed at 440 cycles plus one RAM commit cycle; it does not model ATS variability. The shared FSM is not four concurrent lookup lanes. |
 | Per-process drain and invalidation protecting writes/remapping (p. 7) | Global ATC flush cancels translation work and sweeps cache; already-issued engine work continues. No end-to-end drain acknowledgement or selective invalidation. |
 | Forward read responses as NCP writes (p. 8) | Existing finite response buffering can drop prefetches when full, without a dedicated counter; see `WPPP-NCP-OVERFLOW-012`. |
 | 400 MHz implementation and workload ATC hit rates (pp. 8, 10) | Frequency requires fresh timing evidence. Directed functional simulation does not establish workload hit rates or speedups. |
 
 For a warm, in-range fragment with a ready engine, N is the accepted cache
 lookup. The RAM returns its row after N+1. Each bank captures its row at N+2,
-compares tags at N+3, and selects a winner per pair of ways at N+4. At N+5 the
-cache registers the winning bank response. At N+6 the stage saves the hit
-payload and range checks and advances the cursor. The checks qualify the
-payload at N+7. A ready engine accepts at N+8. A continuation can start its
-next lookup at N+9, or a queued new hint at N+10. The fixed miss service still
+compares tags at N+3, and selects a winner per pair of ways at N+4. Each bank
+registers its winner at N+5 and the cache registers the bank response at N+6.
+At N+7 the translator samples the physical address and count and advances its
+cursor. At N+8 it registers the range comparisons and saves the payload for
+the engine. The range checks qualify the fragment at N+9 and a ready engine
+accepts at N+10. A continuation can start its next lookup at N+11, or a queued
+new hint at N+12. The fixed miss service still
 accepts the fill at allocation+440 and commits it one cycle later.
 
 ## Active Gaps

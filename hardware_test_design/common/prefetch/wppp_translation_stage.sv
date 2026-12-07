@@ -70,6 +70,7 @@ module wppp_translation_stage #(
                 HINT_IDLE,
                 HINT_LOOKUP_REQ,
                 HINT_LOOKUP_WAIT,
+                HINT_COMPARE_RANGE,
                 HINT_CHECK_RANGE,
                 HINT_EMIT
             } hint_state_t;
@@ -156,9 +157,10 @@ module wppp_translation_stage #(
             logic mshr_drop_event;
             logic timer_drop_event;
             logic [51:0] translated_page_base;
-            logic [51:0] translated_pa;
+            logic [51:0] hit_pa;
+            logic [6:0] hit_lines;
             logic translation_subtract_valid;
-            logic [51:0] translated_last_byte;
+            logic [51:0] hit_last_byte;
             logic [63:0] configured_pa_start;
             logic [64:0] configured_pa_end;
             logic configured_span_nonzero;
@@ -370,8 +372,13 @@ module wppp_translation_stage #(
                 translation_subtract_valid && !mshr_match && !lookup_saw_matching_fill &&
                 mshr_free && !timer_slot_available;
 
-            assign translated_pa = {cache_rsp_ppn, current_va[11:0]};
-            assign translated_last_byte = {cache_rsp_ppn, last_line_in_page, 6'h3f};
+            // N+7 captures this fragment before the cursor advances. Only a
+            // valid hit enters COMPARE_RANGE and consumes the samples at N+8.
+            always_ff @(posedge clk) begin
+                hit_pa <= {cache_rsp_ppn, current_va[11:0]};
+                hit_last_byte <= {cache_rsp_ppn, last_line_in_page, 6'h3f};
+                hit_lines <= lookup_lines;
+            end
 
             wppp_translation_cache #(
                 .BANKS(CACHE_BANKS),
@@ -571,18 +578,13 @@ module wppp_translation_stage #(
 
                         if ((hint_state == HINT_LOOKUP_WAIT) &&
                             cache_rsp_valid) begin
-                            // N+6: advance the cursor independently of the PA
-                            // guard. The hit payload below owns the old fragment.
+                            // N+7: the address registers sample the old fragment
+                            // on this edge as the cursor advances.
                             current_va <= {16'b0, next_page, 12'b0};
                             current_count <= remaining_lines;
                             if (cache_rsp_hit) begin
                                 hit_count <= hit_count + 1'b1;
-                                emit_address <= {12'b0, translated_pa};
-                                emit_count <= {9'b0, lookup_lines};
-                                hit_above_lower_bound <= {12'b0, translated_pa} >= configured_pa_start;
-                                hit_below_upper_bound <= {12'b0, translated_last_byte} < configured_pa_end[63:0]
-                                    && !configured_pa_end[64] && configured_span_nonzero;
-                                hint_state <= HINT_CHECK_RANGE;
+                                hint_state <= HINT_COMPARE_RANGE;
                             end else begin
                                 miss_count <= miss_count + 1'b1;
                                 if (!translation_subtract_valid) begin
@@ -601,8 +603,17 @@ module wppp_translation_stage #(
                             end
                         end
 
-                        // N+7: qualify the held payload. A ready engine takes
-                        // it at N+8. Backpressure holds this fragment in EMIT.
+                        if (hint_state == HINT_COMPARE_RANGE) begin
+                            emit_address <= {12'b0, hit_pa};
+                            emit_count <= {9'b0, hit_lines};
+                            hit_above_lower_bound <= {12'b0, hit_pa} >= configured_pa_start;
+                            hit_below_upper_bound <= {12'b0, hit_last_byte} < configured_pa_end[63:0]
+                                && !configured_pa_end[64] && configured_span_nonzero;
+                            hint_state <= HINT_CHECK_RANGE;
+                        end
+
+                        // N+9 qualifies the held fragment for transfer at N+10.
+                        // Backpressure holds the address and count in EMIT.
                         if (hint_state == HINT_CHECK_RANGE) begin
                             if (hit_above_lower_bound && hit_below_upper_bound) begin
                                 hint_state <= HINT_EMIT;

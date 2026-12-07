@@ -73,16 +73,21 @@ module wppp_translation_cache_bank #(
     localparam int GROUPS = WAYS / 2;
     logic [511:0] lookup_row;
     logic [TAG_WIDTH-1:0] row_tag;
-    logic row_valid, compared_valid;
+    logic row_valid, compared_valid, groups_valid;
     logic [PPN_WIDTH-1:0] way_ppn [WAYS];
     logic [GROUPS-1:0] group_hit;
+    logic [PPN_WIDTH-1:0] bank_winner_ppn;
     logic [PPN_WIDTH-1:0] group_ppn [GROUPS];
     always_ff @(posedge clk) begin
         lookup_row <= bram_q;
         row_tag <= lookup_tag_d2;
         row_valid <= rst_n && !flush_active && lookup_valid_d2;
         compared_valid <= rst_n && !flush_active && row_valid;
-        lookup_rsp_valid <= rst_n && !flush_active && compared_valid;
+        groups_valid <= rst_n && !flush_active && compared_valid;
+        // N+5 resolves the four group winners locally before crossing banks.
+        lookup_rsp_valid <= rst_n && !flush_active && groups_valid;
+        lookup_rsp_hit <= |group_hit;
+        lookup_rsp_ppn <= bank_winner_ppn;
         for (int way = 0; way < WAYS; way++) begin
             hit_vec[way] <= lookup_row[way * ENTRY_WIDTH + VALID_BIT] &&
                 lookup_row[way * ENTRY_WIDTH + PPN_WIDTH +: TAG_WIDTH] == row_tag;
@@ -95,12 +100,11 @@ module wppp_translation_cache_bank #(
         end
     end
 
-    assign lookup_rsp_hit = |group_hit;
     always_comb begin
-        lookup_rsp_ppn = '0;
+        bank_winner_ppn = '0;
         for (int group_idx = 0; group_idx < GROUPS; group_idx++) begin
             if (group_hit[group_idx])
-                lookup_rsp_ppn = group_ppn[group_idx];
+                bank_winner_ppn = group_ppn[group_idx];
         end
     end
 

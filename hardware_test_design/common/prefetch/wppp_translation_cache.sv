@@ -74,7 +74,7 @@ module wppp_translation_cache #(
 
     end
 
-    // N+5: register the selected bank response before PA range checking.
+    // N+6: register the selected bank response before PA range checking.
     always_ff @(posedge clk) begin
         if (!rst_n || flush_req || flush_busy) begin
             lookup_rsp_valid <= 1'b0;

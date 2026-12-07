@@ -37,7 +37,7 @@ ID-to-address LUT -> response pipeline -> NCP writeback to the same address
 The active implementation adds a 1 GiB-coverage, two-bank/eight-way
 translation cache in front of two `wppprefetch_rw_pipeline_v2` instances. A
 cold page miss is dropped, serviced for 440 cycles, and inserted; a later hint
-can hit and reach a ready WPPP engine eight cycles after lookup acceptance. Each engine
+can hit and reach a ready WPPP engine ten cycles after lookup acceptance. Each engine
 issues cacheline reads with 10-bit rotating request IDs, restores the original address when responses return out of order,
 and sends payloads back as NCP requests. Delivery is best-effort: a full NCP
 response FIFO can drop prefetches (see `WPPP-NCP-OVERFLOW-012` in `BUG.md`).

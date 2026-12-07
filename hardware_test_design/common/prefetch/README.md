@@ -147,9 +147,10 @@ The production 64-bit software hint record is:
   pointer. Flush writes zero to every set.
 - After lookup acceptance at N, the cache RAM supplies its row after N+1.
   The bank captures the row and tag at N+2, compares all eight ways at N+3,
-  and selects a winner per pair at N+4. The cache registers the winning PPN
-  at N+5. The translator captures the hit payload and PA range predicates at
-  N+6, qualifies the range at N+7, and transfers to a ready engine at N+8.
+  selects a winner per pair at N+4, and registers the bank winner at N+5.
+  The cache selects the bank at N+6. The translator captures the fragment at
+  N+7, compares its physical address range at N+8, qualifies the payload at
+  N+9, and transfers to a ready engine at N+10.
 - The lookup samples the configured PA window and fragment length. While RAM
   is reading, the stage computes the inclusive last byte within the 4 KiB page.
   It compares the translated first byte against the lower bound and the last
