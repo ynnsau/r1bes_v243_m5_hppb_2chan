@@ -4,7 +4,7 @@ Description=SPR5 WPPP compilation dashboard
 [Service]
 Type=simple
 WorkingDirectory=%h/.local/share/spr5-dashboards/wppp
-ExecStart=/usr/bin/python3 -B server.py --repo %h/gitdoc/r1bes_v243_m5_hppb_2chan --state %h/.local/state/wppp-jobs/snapshot.json --port 8788
+ExecStart=/usr/bin/python3 -B server.py --repo %h/gitdoc/r1bes_v243_m5_hppb_2chan --state %h/.local/state/wppp-jobs/snapshot.json --p0-state %h/.local/state/wppp-jobs/p0.json --port 8788
 Restart=on-failure
 RestartSec=5
 NoNewPrivileges=yes

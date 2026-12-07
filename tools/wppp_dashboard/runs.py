@@ -153,6 +153,17 @@ def candidates(tree):
     return found
 
 
+def simulation_counts(receipt):
+    return {
+        k: sum(
+            g.get("case_count", 0)
+            for g in receipt.get("gates", [])
+            if g.get("expected_status") == k and g.get("status") == "pass"
+        )
+        for k in ("PASS", "XFAIL")
+    }
+
+
 def compile_row(tree, branch, refs, folder, queue):
     manifest, submission = (
         read(folder / "manifest.json"),
@@ -236,17 +247,10 @@ def compile_row(tree, branch, refs, folder, queue):
     else:
         phase, log_time = observed_phase(run_dir / "quartus.log")
     receipt = read(folder / "validation.json") if modern else {}
-    counts = {
-        k: sum(
-            g.get("case_count", 0)
-            for g in receipt.get("gates", [])
-            if g.get("expected_status") == k and g.get("status") == "pass"
-        )
-        for k in ("PASS", "XFAIL")
-    }
     key = hashlib.sha256(str(folder).encode()).hexdigest()[:16]
     return dict(
         id=key,
+        site="spr5",
         name=folder.name,
         worktree=tree.name,
         tree_path=str(tree),
@@ -268,7 +272,7 @@ def compile_row(tree, branch, refs, folder, queue):
         gate=data.get("min_wns_ns", manifest.get("min_wns_ns")),
         clock=data.get("clock_name", ""),
         simulation=receipt.get("status"),
-        tests=counts,
+        tests=simulation_counts(receipt),
         reasons=reason,
         quartus=data.get("quartus_version", ""),
     )

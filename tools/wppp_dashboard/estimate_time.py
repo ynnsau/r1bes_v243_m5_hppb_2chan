@@ -33,10 +33,12 @@ def chicago_time(value, *, round_minute=False):
     return dt.astimezone(CENTRAL).strftime("%b %d, %Y · %I:%M %p %Z")
 
 
-def history(rows, cutoff=None):
+def history(rows, cutoff=None, *, site="spr5"):
     # A retained dashboard row can refer to the same Slurm job as a moved run.
     by_job = {}
     for row in rows:
+        if row.get("site", "spr5") != site:
+            continue
         if row["mode"] != "full" or row["status"] not in COMPLETED:
             continue
         start = instant(row.get("started"))

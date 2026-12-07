@@ -15,6 +15,7 @@ from estimate_time import (
     CENTRAL, chicago_time, duration, estimate, estimated_end, history, instant,
 )
 from runs import ACTIVE, read, snapshot, utc
+from p0_feed import combined
 
 PREFIX = "/wppp-jobs"
 HERE = Path(__file__).resolve().parent
@@ -33,29 +34,36 @@ def local_iso(value):
 def dashboard_view(data):
     """Prepare the public view while keeping the collected receipts intact."""
     rows = data["runs"]
-    samples = history(rows)
+    samples = history(rows, site="spr5")
     typical = estimate(samples) if samples else None
     public_rows = []
     for row in rows:
-        public = dict(row, typical_seconds=None, estimated_end=None)
+        site = row.get("site", "spr5")
+        public = dict(row, site=site, typical_seconds=None, estimated_end=None)
         for key in ("started", "ended", "phase_at", "seen", "sort_time"):
             public[key] = local_iso(row.get(key))
         if row["mode"] == "full" and not row.get("retained") and not row.get("ended"):
             if row["status"] == "Queued":
-                public["typical_seconds"] = typical
+                recent = history(rows, site=site)
+                public["typical_seconds"] = estimate(recent) if recent else None
             elif row["status"] == "Running":
                 start = instant(row.get("started"))
-                prior = history(rows, start) if start else []
+                prior = history(rows, start, site=site) if start else []
                 if prior:
                     seconds = estimate(prior)
                     public["typical_seconds"] = seconds
                     public["estimated_end"] = estimated_end(start, seconds)
         public_rows.append(public)
-    return dict(
+    public_data = dict(
         data, runs=public_rows, checked=local_iso(data.get("checked")),
         refreshed=local_iso(data.get("refreshed")), timezone=CENTRAL.key,
         typical_seconds=typical, sample_count=len(samples),
     )
+    if "p0" in data:
+        public_data["p0"] = {**data["p0"], **{
+            k: local_iso(data["p0"].get(k)) for k in ("last_success", "checked")
+        }}
+    return public_data
 
 
 def forecast(row, checked):
@@ -109,11 +117,16 @@ def issues(data):
         return (
             '<aside class="notice" role="status">'
             + h(" ".join(notes))
-            + " Last data refresh: "
-            + h(chicago_time(data.get("refreshed")))
-            + ".</aside>"
+            + "</aside>"
         )
     return ""
+
+
+def job_label(r):
+    if r.get("site") == "p0":
+        mode = "Full fit" if r["mode"] == "full" else "Quick elaboration"
+        return f"P0 · {r['slot']} · {mode}"
+    return "SPR5 · " + ("Job " + r["job"] if r["job"] else r["name"])
 
 
 def row_markup(r, checked):
@@ -130,7 +143,7 @@ def row_markup(r, checked):
     )
     prediction = forecast(r, checked)
     timing = f"<small>{h(prediction[0])} · {h(prediction[1])}</small>" if prediction else ""
-    return f'''<tr><td data-label="Job"><a class="job" href="{PREFIX}/runs/{h(r["id"])}">{"Job " + h(r["job"]) if r["job"] else h(r["name"])}</a>
+    return f'''<tr><td data-label="Job"><a class="job" href="{PREFIX}/runs/{h(r["id"])}">{h(job_label(r))}</a>
 <small class="source" title="{h(source)}">{h(source)}</small></td><td data-label="Status">{badge(r["status"])}{scheduler_status}{retained}</td>
 <td data-label="Stage">{h(r["phase"])}</td><td data-label="Simulation">{sim(r)}</td><td data-label="WNS (ns)" class="num">{ns(r["wns"])}</td>
 <td data-label="TNS (ns)" class="num">{ns(r["tns"])}</td><td data-label="Started (Chicago)">{h(chicago_time(r["started"]))}{timing}</td></tr>'''
@@ -167,9 +180,12 @@ def board(data, view):
         count = data["sample_count"]
         builds = "build" if count == 1 else "builds"
         summary = (
-            f"<p>Typical full compile time <strong>{duration(data['typical_seconds'])}</strong>"
+            f"<p>SPR5 typical full compile time <strong>{duration(data['typical_seconds'])}</strong>"
             f" · median of {count} completed {builds}</p>"
         )
+    p0 = data.get("p0", {})
+    if p0.get("last_success"):
+        summary += f"<p>P0 last updated {h(chicago_time(p0['last_success']))} · every {p0['poll_seconds']}s</p>"
     body = f"""<div class="heading"><h1>WPPP Jobs</h1><span class="device">m5_hppb_2chan</span></div>{issues(data)}{summary}
 <nav class="tabs" aria-label="Compile filters">{tabs}</nav><div class="surface"><table><thead><tr><th>Job / source</th><th>Status</th><th>Compile stage</th><th>Simulation</th><th class="num">WNS <em>ns</em></th><th class="num">TNS <em>ns</em></th><th>Started <em>Chicago</em></th></tr></thead><tbody>{table}</tbody></table></div>"""
     return page("WPPP Jobs", body, data.get("checked"))
@@ -187,17 +203,22 @@ def detail(data, r):
         )
 
     run_details = [
+        ("Execution site", r.get("site", "spr5").upper()),
         ("Run directory", r["folder"]),
         ("Worktree", r["worktree"]),
         ("Branch pointing to commit", r["branch"]),
         ("Commit", r["commit"]),
         ("Compile mode", r["mode"]),
         ("Toolchain", r["quartus"]),
-        ("Slurm job", r["job"]),
-        ("Current Slurm state", r["slurm"]),
-        ("Allocated node", r["nodes"]),
         ("Started", chicago_time(r["started"])),
     ]
+    if r.get("site") == "p0":
+        run_details.extend([("Compile slot", r["slot"]), ("User service", r["unit"]),
+                            ("Service state at observation", r["unit_state"]),
+                            ("Last observed", chicago_time(r.get("seen")))])
+    else:
+        run_details.extend([("Slurm job", r["job"]), ("Current Slurm state", r["slurm"]),
+                            ("Allocated node", r["nodes"])])
     prediction = forecast(r, data.get("checked"))
     if prediction:
         run_details.append(prediction)
@@ -218,7 +239,7 @@ def detail(data, r):
             ("Simulation", sim_text),
         ]
     )
-    title = "Job " + r["job"] if r["job"] else r["name"]
+    title = job_label(r)
     notes = "".join(f"<p>{h(msg)}</p>" for msg in r["reasons"])
     if r.get("retained"):
         notes += f"<p>Historical snapshot last seen {h(chicago_time(r['seen']))}.</p>"
@@ -273,7 +294,14 @@ class Handler(BaseHTTPRequestHandler):
     def serve(self, head):
         url = urlsplit(self.path)
         path = url.path
-        data = dashboard_view(self.server.catalog.data)
+        local = self.server.catalog.data
+        if self.server.p0_state:
+            try:
+                cache = read(self.server.p0_state)
+            except (ValueError, OSError):
+                cache = {"error": "Cannot read the cached P0 status."}
+            local = combined(local, cache)
+        data = dashboard_view(local)
         code = 200
         content = "text/html; charset=utf-8"
         if path == "/":
@@ -293,6 +321,7 @@ class Handler(BaseHTTPRequestHandler):
                     "checked": data.get("checked"),
                     "refreshed": data.get("refreshed"),
                     "timezone": data["timezone"],
+                    "p0": data.get("p0"),
                     "issues": data["issues"],
                 }
             )
@@ -330,11 +359,13 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo", required=True, type=Path)
     parser.add_argument("--state", required=True, type=Path)
+    parser.add_argument("--p0-state", type=Path)
     parser.add_argument("--port", type=int, default=8788)
     args = parser.parse_args()
     catalog = Catalog(args.repo, args.state)
     catalog.refresh()
     server = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
     server.catalog = catalog
+    server.p0_state = args.p0_state
     threading.Thread(target=catalog.background, daemon=True).start()
     server.serve_forever()

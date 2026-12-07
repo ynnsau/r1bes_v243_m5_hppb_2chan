@@ -1,0 +1,10 @@
+[Unit]
+Description=Collect WPPP compile status from P0
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/.local/share/spr5-dashboards/wppp
+ExecStart=/usr/bin/python3 -B p0_feed.py --state %h/.local/state/wppp-jobs/p0.json --handoff %h/gitdoc/m5_wppp_compile_runs/p0-handoff --repo %h/gitdoc/r1bes_v243_m5_hppb_2chan
+TimeoutStartSec=48
+NoNewPrivileges=yes
+UMask=0077
