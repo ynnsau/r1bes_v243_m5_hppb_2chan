@@ -120,14 +120,14 @@ were reached. No internal cache/MSHR state is forced.
 
 | Test | What it checks |
 | --- | --- |
-| `RUN_ATC_HIT_LATENCY` | Accepted warm lookup to engine transfer in exactly five cycles; correct payload and flush cancellation across the new stages. |
+| `RUN_ATC_HIT_LATENCY` | Accepted warm lookup to engine transfer in exactly six cycles; correct payload and flush cancellation across the new stages. |
 | `RUN_ATC_TIMER_REUSE` | Simultaneous old-miss completion/new-miss allocation, eventual fill and MSHR release, and exact 440-cycle request / 441-cycle RAM-commit latency. |
 | `RUN_ATC_READY_RACE` | Ready withdrawn at the transfer edge; no unaccepted enqueue pulse and exactly one eventual accepted fragment. |
 | `RUN_ATC_FILL_PHASES` | Nine lookup timings around a due fill, including a request already in the RAM pipeline; exactly one unique admission/insertion and an eventual hit. |
 | `RUN_ATC_PAGES` | One-, two-, and three-page hints, selector retention, mixed hit/miss continuation, and fill/lookup overlap. |
-| `RUN_ATC_MSHR` | Same-VPN coalescing, eight-way hashed-set saturation, counted rejection and recovery. |
+| `RUN_ATC_MSHR` | Same-VPN coalescing, eight-way hashed-set saturation, counted rejection, and reuse of a way freed during an outstanding lookup. |
 | `RUN_ATC_REPLACEMENT` | Nine competing tags in one eight-way set, round-robin eviction/reinsertion, separate bank and high VA-tag bits. |
-| `RUN_ATC_RANGE` | Exact-fit and rejected PA ranges, zero/overflow windows, invalid offset, malformed VA, and the 2^48 endpoint. |
+| `RUN_ATC_RANGE` | Full-page exact fit, one-byte-short rejection at a page end, zero/overflow windows, invalid offset, malformed VA, and the 2^48 endpoint. |
 | `RUN_ATC_FLUSH` | Pending misses in timer slots above 255, arriving hints during sweep, blocked/queued fragments, cancellation accounting and subsequent cache miss. |
 | `RUN_ATC_PRESSURE` | Selected-engine backpressure, 32-entry decoded FIFO overflow/drop counts, ordered recovery, and independent other-engine readiness. |
 | `RUN_ATC_STATS_CDC` | Held multiword snapshots across unrelated clocks, bit/word coherence, and actual hit/miss/fill counters. |

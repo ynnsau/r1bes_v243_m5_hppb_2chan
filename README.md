@@ -37,7 +37,7 @@ ID-to-address LUT -> response pipeline -> NCP writeback to the same address
 The active implementation adds a 1 GiB-coverage, two-bank/eight-way
 translation cache in front of two `wppprefetch_rw_pipeline_v2` instances. A
 cold page miss is dropped, serviced for 440 cycles, and inserted; a later hint
-can hit and reach a ready WPPP engine five cycles after lookup acceptance. Each engine
+can hit and reach a ready WPPP engine six cycles after lookup acceptance. Each engine
 issues cacheline reads with 10-bit rotating request IDs, restores the original address when responses return out of order,
 and sends payloads back as NCP requests. Delivery is best-effort: a full NCP
 response FIFO can drop prefetches (see `WPPP-NCP-OVERFLOW-012` in `BUG.md`).
@@ -56,7 +56,7 @@ integration. (The WPPP-generated NCP path has its own AW-then-W behavior.)
 
 Start with the ordered [SPR5 setup and operations runbook](README_LOCAL_MACHINE.md)
 for a fresh checkout, project-IP generation, and recovery. This variant’s
-branch is `codex/wppp-1g-2bank-c5`; source and workflow tools are in this checkout.
+branch is `codex/wppp-1g-2bank-c6`; source and workflow tools are in this checkout.
 On SPR5, simulation runs under Slurm with the licensed FPGA Edition simulator
 supplied by Quartus 26.1:
 

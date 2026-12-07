@@ -66,10 +66,11 @@ module wppp_translation_stage #(
             localparam int AUX_FLUSH_W =
                 (AUX_FLUSH_ENTRIES > 1) ? $clog2(AUX_FLUSH_ENTRIES) : 1;
 
-            typedef enum logic [1:0] {
+            typedef enum logic [2:0] {
                 HINT_IDLE,
                 HINT_LOOKUP_REQ,
                 HINT_LOOKUP_WAIT,
+                HINT_CHECK_RANGE,
                 HINT_EMIT
             } hint_state_t;
 
@@ -92,10 +93,11 @@ module wppp_translation_stage #(
             logic [63:0] current_va;
             logic [15:0] current_count;
             logic [6:0] lines_to_page_end;
-            logic [15:0] fragment_count;
+            logic [6:0] lookup_lines;
             logic [VPN_WIDTH-1:0] fragment_vpn;
-            logic [63:0] fragment_next_va;
-            logic [15:0] fragment_remaining;
+            logic [VPN_WIDTH-1:0] next_page;
+            logic [15:0] remaining_lines;
+            logic [5:0] last_line_in_page;
             logic [63:0] emit_address;
             logic [15:0] emit_count;
             logic emit_engine_ready;
@@ -120,6 +122,8 @@ module wppp_translation_stage #(
             logic [PPN_WIDTH-1:0]
                 mshr_ppn [MSHR_SETS][MSHR_WAYS];
             logic [MSHR_SET_W-1:0] mshr_lookup_set;
+            logic [VPN_WIDTH-1:0] mshr_row_vpn [MSHR_WAYS];
+            logic [MSHR_WAYS-1:0] mshr_tag_match;
             logic [MSHR_WAYS-1:0] mshr_match_vec;
             logic [MSHR_WAYS-1:0] mshr_free_vec;
             logic mshr_match;
@@ -146,12 +150,12 @@ module wppp_translation_stage #(
             logic [51:0] translated_page_base;
             logic [51:0] translated_pa;
             logic translation_subtract_valid;
-            logic [64:0] translated_start_ext;
-            logic [64:0] translated_size_ext;
-            logic [64:0] translated_end;
-            logic [64:0] configured_pa_start;
+            logic [51:0] translated_last_byte;
+            logic [63:0] configured_pa_start;
             logic [64:0] configured_pa_end;
-            logic pa_fragment_in_range;
+            logic configured_span_nonzero;
+            logic hit_above_lower_bound;
+            logic hit_below_upper_bound;
 
             logic [AUX_FLUSH_W-1:0] aux_flush_index;
 
@@ -224,13 +228,7 @@ module wppp_translation_stage #(
             );
 
             assign lines_to_page_end = 7'd64 - {1'b0, current_va[11:6]};
-            assign fragment_count =
-                (current_count <= {9'b0, lines_to_page_end}) ?
-                    current_count : {9'b0, lines_to_page_end};
             assign fragment_vpn = current_va[47:12];
-            assign fragment_next_va =
-                current_va + ({48'b0, fragment_count} << 6);
-            assign fragment_remaining = current_count - fragment_count;
             assign emit_engine_ready = current_sel ?
                 engine1_ready_i : engine0_ready_i;
 
@@ -247,16 +245,39 @@ module wppp_translation_stage #(
             assign cache_lookup_valid = hint_state == HINT_LOOKUP_REQ;
             assign miss_event = (hint_state == HINT_LOOKUP_WAIT) &&
                 cache_rsp_valid && !cache_rsp_hit;
-            assign mshr_lookup_set = mshr_hash(fragment_vpn);
+            // N: start page-split, address-window and MSHR work in parallel
+            // with the RAM lookup. Configuration is stable during service.
+            always_ff @(posedge clk) begin
+                if (cache_lookup_valid && cache_lookup_ready) begin
+                    lookup_lines <= (current_count <= {9'b0, lines_to_page_end}) ?
+                        current_count[6:0] : lines_to_page_end;
+                    // A continuation always starts at the next page boundary.
+                    next_page <= fragment_vpn + 1'b1;
+                    mshr_lookup_set <= mshr_hash(fragment_vpn);
+                    configured_pa_start <= pa_range_start_i;
+                    configured_pa_end <= {1'b0, pa_range_start_i} + {1'b0, pa_range_span_i};
+                    configured_span_nonzero <= (pa_range_span_i != 0);
+                end
+                if (hint_state == HINT_LOOKUP_WAIT) begin
+                    // A fragment spans 1..64 lines and never crosses a page.
+                    // Its inclusive last line always fits in six bits.
+                    last_line_in_page <= current_va[11:6] + lookup_lines[5:0] - 6'd1;
+                    remaining_lines <= current_count - {9'b0, lookup_lines};
+                    for (int way = 0; way < MSHR_WAYS; way++) begin
+                        mshr_row_vpn[way] <= mshr_vpn[mshr_lookup_set][way];
+                        mshr_tag_match[way] <= mshr_row_vpn[way] == fragment_vpn;
+                    end
+                end
+            end
 
             always_comb begin
-                mshr_match_vec = '0;
+                // This single-lookup FSM cannot allocate another VPN during
+                // the read. Fills can retire a way, so use live valid bits
+                // for both match and free selection at miss classification.
+                mshr_match_vec = mshr_tag_match & mshr_valid[mshr_lookup_set];
                 mshr_free_vec = '0;
                 mshr_free_way = '0;
                 for (int way = 0; way < MSHR_WAYS; way++) begin
-                    mshr_match_vec[way] =
-                        mshr_valid[mshr_lookup_set][way] &&
-                        (mshr_vpn[mshr_lookup_set][way] == fragment_vpn);
                     mshr_free_vec[way] =
                         !mshr_valid[mshr_lookup_set][way];
                     if (mshr_free_vec[way]) begin
@@ -302,17 +323,7 @@ module wppp_translation_stage #(
                 {4'b0, fragment_vpn, 12'b0} -
                 translation_offset_i[51:0];
             assign translated_pa = {cache_rsp_ppn, current_va[11:0]};
-            assign translated_start_ext = {13'b0, translated_pa};
-            assign translated_size_ext =
-                ({49'b0, fragment_count} << 6);
-            assign translated_end = translated_start_ext + translated_size_ext;
-            assign configured_pa_start = {1'b0, pa_range_start_i};
-            assign configured_pa_end = {1'b0, pa_range_start_i} +
-                {1'b0, pa_range_span_i};
-            assign pa_fragment_in_range =
-                (translated_start_ext >= configured_pa_start) &&
-                (translated_end <= configured_pa_end) &&
-                !configured_pa_end[64] && (pa_range_span_i != 0);
+            assign translated_last_byte = {cache_rsp_ppn, last_line_in_page, 6'h3f};
 
             wppp_translation_cache #(
                 .BANKS(CACHE_BANKS),
@@ -512,19 +523,18 @@ module wppp_translation_stage #(
 
                         if ((hint_state == HINT_LOOKUP_WAIT) &&
                             cache_rsp_valid) begin
+                            // N+4: advance the cursor independently of the PA
+                            // guard. The hit payload below owns the old fragment.
+                            current_va <= {16'b0, next_page, 12'b0};
+                            current_count <= remaining_lines;
                             if (cache_rsp_hit) begin
                                 hit_count <= hit_count + 1'b1;
-                                if (pa_fragment_in_range) begin
-                                    emit_address <= {12'b0, translated_pa};
-                                    emit_count <= fragment_count;
-                                    hint_state <= HINT_EMIT;
-                                end else begin
-                                    pa_reject_count <= pa_reject_count + 1'b1;
-                                    current_va <= fragment_next_va;
-                                    current_count <= fragment_remaining;
-                                    hint_state <= (fragment_remaining == 0) ?
-                                        HINT_IDLE : HINT_LOOKUP_REQ;
-                                end
+                                emit_address <= {12'b0, translated_pa};
+                                emit_count <= {9'b0, lookup_lines};
+                                hit_above_lower_bound <= {12'b0, translated_pa} >= configured_pa_start;
+                                hit_below_upper_bound <= {12'b0, translated_last_byte} < configured_pa_end[63:0]
+                                    && !configured_pa_end[64] && configured_span_nonzero;
+                                hint_state <= HINT_CHECK_RANGE;
                             end else begin
                                 miss_count <= miss_count + 1'b1;
                                 if (!translation_subtract_valid) begin
@@ -538,20 +548,23 @@ module wppp_translation_stage #(
                                 end else if (timer_drop_event) begin
                                     timer_drop_count <= timer_drop_count + 1'b1;
                                 end
-                                current_va <= fragment_next_va;
-                                current_count <= fragment_remaining;
-                                hint_state <= (fragment_remaining == 0) ?
+                                hint_state <= (remaining_lines == 0) ?
                                     HINT_IDLE : HINT_LOOKUP_REQ;
                             end
                         end
 
-                        // A cache hit becomes owned pre-WPPP work.  Hold it
-                        // until the selected engine FIFO advertises capacity;
-                        // after this handshake the engine owns the fragment.
+                        // N+5: qualify the held payload. A ready engine takes
+                        // it at N+6. Backpressure holds this fragment in EMIT.
+                        if (hint_state == HINT_CHECK_RANGE) begin
+                            if (hit_above_lower_bound && hit_below_upper_bound) begin
+                                hint_state <= HINT_EMIT;
+                            end else begin
+                                pa_reject_count <= pa_reject_count + 1'b1;
+                                hint_state <= (current_count == 0) ? HINT_IDLE : HINT_LOOKUP_REQ;
+                            end
+                        end
                         if (hint_valid_o) begin
-                            current_va <= fragment_next_va;
-                            current_count <= fragment_remaining;
-                            hint_state <= (fragment_remaining == 0) ?
+                            hint_state <= (current_count == 0) ?
                                 HINT_IDLE : HINT_LOOKUP_REQ;
                         end
 

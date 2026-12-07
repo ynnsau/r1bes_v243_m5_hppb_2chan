@@ -6,6 +6,17 @@ in the relevant simulation README.
 
 ## 2026-12-06
 
+### Six-cycle WPPP hit
+
+The two-bank 1 GiB variant precomputes page-fragment bounds during lookup,
+registers the range decision, and hands a warm fragment to a ready engine at
+N+6. Cache fills broadcast data and select a way with byte enables. The MSHR
+hash and tag comparison run during lookup, with live validity at admission.
+Miss allocation to fill acceptance is 440 cycles. The previous two-bank
+fit (410528) measured −2.393 ns setup WNS on the 400 MHz core clock.
+
+### Five-cycle geometry comparison
+
 WPPP ATC 1 GiB timing experiment. This variant uses two banks of 16,384
 sets and eight ways. Both 1 GiB variants use the same two new response stages.
 An outstanding lookup remembers a matching fill across both stages. The

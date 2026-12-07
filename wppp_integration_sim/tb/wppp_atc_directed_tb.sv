@@ -162,6 +162,7 @@ module wppp_atc_directed_tb #(
         return ((64'h40000 ^ (64'(i)<<5) ^ 64'(i))<<12);
     endfunction
     task automatic mshr;
+        int release_cycle, fifo_to_lookup_cycles;
         for(int i=0;i<9;i++) send_hint(collision_va(i),1);
         send_hint(collision_va(0),1); cycles(100);
         check(stats[1]==10 && stats[3]==8 && stats[2]==1 && stats[8]==1,
@@ -174,6 +175,31 @@ module wppp_atc_directed_tb #(
         for(int i=0;i<8;i++) expect_fragment(i,collision_va(i)-translation_offset,1);
         send_hint(collision_va(8),1); settle();
         check(stats[4]==9 && stats[3]==9,"MSHR capacity must recover after fill");
+
+        // Fill a new hashed set. Look up its ninth VPN while all ways are
+        // occupied, then let the oldest VPN retire before miss classification.
+        send_hint(collision_va(0) + 64'h10000000, 1);
+        fifo_to_lookup_cycles = cycle_number;
+        while (!dut.TRANSLATED.cache_lookup_valid) @(negedge clk);
+        fifo_to_lookup_cycles = cycle_number - fifo_to_lookup_cycles;
+        do @(negedge clk); while (!dut.TRANSLATED.mshr_allocate_event);
+        release_cycle = cycle_number + 1 + TEST_LATENCY;
+        for (int i = 1; i < 8; i++)
+            send_hint(collision_va(i) + 64'h10000000, 1);
+        // Aim for lookup acceptance two edges before the release. send_hint
+        // takes two falling edges, and acceptance is on the next rising edge.
+        while (cycle_number < release_cycle - 5 - fifo_to_lookup_cycles) @(negedge clk);
+        send_hint(collision_va(8) + 64'h10000000, 1);
+        do @(posedge clk); while (!(dut.TRANSLATED.cache_lookup_valid &&
+                                    dut.TRANSLATED.cache_lookup_ready));
+        check(status[16:8] == 8, $sformatf("ninth lookup occupancy %0d, expected 8 before release %0d at cycle %0d",
+              status[16:8], release_cycle, cycle_number));
+        do @(posedge clk); while (!dut.TRANSLATED.miss_event);
+        check(status[16:8] == 7 && dut.TRANSLATED.mshr_allocate_event,
+              "miss did not use the way freed during its lookup");
+        settle();
+        check(stats[3] == 18 && stats[4] == 18 && stats[8] == 1,
+              "in-flight MSHR set read lost or duplicated a fill");
     endtask
     task automatic replacement;
         // The highest bank/row is shared; toggling VA[27] changes only the tag.
@@ -222,6 +248,14 @@ module wppp_atc_directed_tb #(
         send_hint(64'h0000ffffffffffc0,1); cycles(30);
         expect_fragment(1,64'h0000ffffefffffc0,1);
         check(stats[6]==old_invalid+4, "VA range ending exactly at 2^48 must remain valid");
+        // The last byte and the exclusive end differ by one at the page edge.
+        pa_start=64'h10000000; pa_span=4096;
+        send_hint(64'h20000000,64); cycles(20);
+        expect_fragment(2,64'h10000000,64);
+        old_reject=stats[5]; pa_span=4095;
+        send_hint(64'h20000fc0,1); cycles(20);
+        check(emissions==3 && stats[5]==old_reject+1,
+              "a window ending one byte short must reject the last cache line");
     endtask
     task automatic flush_checks;
         logic [63:0] fill_before, miss_before;
@@ -242,7 +276,7 @@ module wppp_atc_directed_tb #(
         send_hint(64'h20000000,1); settle();
         ready0=0; send_hint(64'h20000000,1);
         cycles(30);
-        check(dut.TRANSLATED.hint_state==3,"blocked emit state not reached");
+        check(dut.TRANSLATED.hint_state==dut.TRANSLATED.HINT_EMIT,"blocked emit state not reached");
         send_hint(64'h20000040,1); send_hint(64'h20000080,1); cycles(5);
         fill_before=stats[4]; flush_cache(); ready0=1; cycles(2*TEST_LATENCY+20);
         check(emissions==0 && stats[4]==fill_before,"flush leaked blocked or queued pre-engine work");
@@ -295,18 +329,18 @@ module wppp_atc_directed_tb #(
             do @(posedge clk); while (!(dut.TRANSLATED.cache_lookup_valid &&
                                         dut.TRANSLATED.cache_lookup_ready));
             // Sample handshakes at rising edges, before nonblocking updates.
-            for (int edge_offset = 0; edge_offset < 5; edge_offset++) begin
-                check(!out_valid, "engine accepted the warm lookup before N+5");
+            for (int edge_offset = 0; edge_offset < 6; edge_offset++) begin
+                check(!out_valid, "engine accepted the warm lookup before N+6");
                 @(posedge clk);
             end
             check(out_valid && out_sel == i[0] && out_address == va-translation_offset &&
-                  out_count == 2, "wrong or missing engine transfer at N+5");
+                  out_count == 2, "wrong or missing engine transfer at N+6");
         end
         cycles(2);
         check(emissions == 4, "warm lookups must emit exactly once");
-        $display("WPPP_ATC_HIT_LATENCY: accepted lookup to ready engine = 5 cycles");
+        $display("WPPP_ATC_HIT_LATENCY: accepted lookup to ready engine = 6 cycles");
         // Cancel an in-flight hit at each new response boundary, before it emits.
-        for (int age = 2; age <= 4; age++) begin
+        for (int age = 2; age <= 6; age++) begin
             send_hint(va, 1); settle(); // rewarm after the previous flush
             before_flush = emissions;
             send_hint(va, 1);
@@ -333,7 +367,7 @@ module wppp_atc_directed_tb #(
     task automatic pressure;
         send_hint(64'h20000000,1); settle();
         ready0=0; send_hint(64'h20000000,1); cycles(30);
-        check(dut.TRANSLATED.hint_state==3,"pressure setup did not block selected engine");
+        check(dut.TRANSLATED.hint_state==dut.TRANSLATED.HINT_EMIT,"pressure setup did not block selected engine");
         @(negedge clk);
         for(int i=1;i<=64;i++) begin
             hint_valid=1; hint_address=64'h20000000+64'(i*64); hint_count=1; hint_sel=0;

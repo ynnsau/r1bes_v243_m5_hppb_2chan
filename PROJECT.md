@@ -145,7 +145,7 @@ a fixed-offset translation-cache emulator, with the following boundaries:
 | Two 64 KiB command regions with private 64-byte thread slots (p. 8) | WPPP snoops one globally configured 4 KiB page; no process association or per-source isolation. |
 | PASID-tagged ATC and ATS over CXL.io (p. 7) | One fixed-offset address space, `PA = VA - offset`; no PASID, ATS requester, or arbitrary page mappings. |
 | Four banks, 16K sets per bank, eight ways, 2 GiB reach (p. 8) | This 1 GiB variant uses 2 banks and 16K sets per bank. Tags omit PASID. Round-robin replacement and 256 MSHRs are implementation choices. |
-| Three-cycle hit and average 1.1 us ATS service (p. 8) | With engine ready, accepted lookup at edge N reaches engine acceptance at N+5. Miss service is fixed at 440 cycles plus one RAM commit cycle; it does not model ATS variability. The shared FSM is not four concurrent lookup lanes. |
+| Three-cycle hit and average 1.1 us ATS service (p. 8) | With engine ready, accepted lookup at edge N reaches engine acceptance at N+6. Miss service is fixed at 440 cycles plus one RAM commit cycle; it does not model ATS variability. The shared FSM is not four concurrent lookup lanes. |
 | Per-process drain and invalidation protecting writes/remapping (p. 7) | Global ATC flush cancels translation work and sweeps cache; already-issued engine work continues. No end-to-end drain acknowledgement or selective invalidation. |
 | Forward read responses as NCP writes (p. 8) | Existing finite response buffering can drop prefetches when full, without a dedicated counter; see `WPPP-NCP-OVERFLOW-012`. |
 | 400 MHz implementation and workload ATC hit rates (pp. 8, 10) | Frequency requires fresh timing evidence. Directed functional simulation does not establish workload hit rates or speedups. |
@@ -153,9 +153,11 @@ a fixed-offset translation-cache emulator, with the following boundaries:
 For a warm, in-range fragment with a ready engine, N is the accepted cache
 lookup. The RAM returns its row after N+1. The bank captures tag matches and
 candidate PPNs at N+2, and the cache registers the selected response at N+3.
-The range check and emit registers consume it at N+4. The engine accepts
-the fragment on N+5. The shared FSM can issue the next fragment of that hint
-at N+6, or the first fragment of a queued new hint at N+7.
+The fragment length and last byte within its page are ready before the cache
+responds. At N+4 the stage saves the hit payload and the lower and upper PA
+comparisons, and advances its cursor. At N+5 the registered comparisons
+qualify the payload. A ready engine accepts at N+6. The shared FSM can accept
+the next lookup for the same hint at N+7, or for a queued new hint at N+8.
 
 ## Active Gaps
 

@@ -149,7 +149,16 @@ The production 64-bit software hint record is:
 - The cache RAM registers both read address and output. Lookup tag and valid
   stay aligned with the RAM. After lookup acceptance at N the bank registers
   hit bits and candidate PPNs at N+2. The cache registers its selected response
-  at N+3 and the FSM checks the range at N+4. A ready engine accepts at N+5.
+  at N+3. At N+4 the stage captures the payload and both range predicates.
+  The predicates qualify emission at N+5. A ready engine accepts at N+6.
+- The lookup samples the configured PA window and fragment length. While RAM
+  is reading, the stage computes the inclusive last byte within the 4 KiB page.
+  It compares the translated first byte against the lower bound and the last
+  byte against the exclusive upper bound. Zero-span and overflow windows reject.
+- The stage registers the MSHR set on lookup acceptance, reads its VPN tags,
+  and compares them before miss classification. Classification uses current
+  way-valid bits so concurrent fills can free a way. Cache fills broadcast the
+  entry data to all ways and use RAM byte enables to select the victim.
 - Every absent lookup increments the miss counter. The first miss for a VPN
   allocates one of 256 MSHR entries and one translation timer slot. Further
   misses matching that in-flight VPN increment the coalesced counter. Every

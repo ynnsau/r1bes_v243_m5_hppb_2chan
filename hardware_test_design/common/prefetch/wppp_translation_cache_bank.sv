@@ -59,6 +59,7 @@ module wppp_translation_cache_bank #(
     logic [TAG_WIDTH-1:0]    lookup_tag_d1;
     logic [TAG_WIDTH-1:0]    lookup_tag_d2;
     logic [WAYS-1:0]         hit_vec;
+    logic [ENTRY_WIDTH-1:0]  fill_entry;
 
     // Do not let a lookup observe the pre-fill row while an insertion for the
     // same set is either entering or occupying the write pipeline.  Without
@@ -92,8 +93,11 @@ module wppp_translation_cache_bank #(
         end
     end
 
+    assign fill_entry = {{UNUSED_WIDTH{1'b0}}, 1'b1, insert_pipe_tag, insert_pipe_ppn};
     always_comb begin
-        bram_data = '0;
+        // Broadcast one entry. Only the selected way's byte lanes write;
+        // the way decoder is outside the RAM data path.
+        bram_data = flush_active ? '0 : {WAYS{fill_entry}};
         bram_byteena = '0;
         bram_wraddress = 14'(insert_pipe_index);
         bram_wren = 1'b0;
@@ -103,12 +107,6 @@ module wppp_translation_cache_bank #(
             bram_byteena = '1;
             bram_wren = 1'b1;
         end else if (insert_pipe_valid) begin
-            bram_data[(insert_pipe_way * ENTRY_WIDTH) +: ENTRY_WIDTH] = {
-                {UNUSED_WIDTH{1'b0}},
-                1'b1,
-                insert_pipe_tag,
-                insert_pipe_ppn
-            };
             bram_byteena[(insert_pipe_way * WAY_BYTES) +: WAY_BYTES] = '1;
             bram_wren = 1'b1;
         end
