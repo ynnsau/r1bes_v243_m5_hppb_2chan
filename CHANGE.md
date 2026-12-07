@@ -6,6 +6,12 @@ in the relevant simulation README.
 
 ## 2026-12-06
 
+### ATC timer read-ahead
+
+The miss timer stores each resolved VPN/PPN with the MSHR release identity and reads the next slot through a registered RAM output. This removes the separate MSHR PPN table and the expiry-cycle payload selection. Flush suppresses a due offer and invalidates the timer. Acceptance remains allocation+440 and cache commit +441 in the production configuration.
+
+SPR5 simulation job 410601 passed all 50 functional cases with one maintained XFAIL. It checked all 1,025 fill payloads and due edges across timer wrap, flush on both read-ahead and expiry, and the one-slot timer. The preceding miss-table-only fit was handed off as job 410602 after simulation job 410600.
+
 ### ATC miss-table write timing
 
 On the AXI-fixed six-cycle design, a miss reserves its way immediately and writes the wide payload one edge later through registered one-hot set and way masks. The one-cycle timer forwards the pending payload. Directed simulation covers flush on that write edge and exact data return at the shortest supported service delay.

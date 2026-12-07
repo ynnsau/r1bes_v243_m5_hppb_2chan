@@ -159,12 +159,16 @@ The production 64-bit software hint record is:
   and compares them before miss classification. Classification uses current
   way-valid bits so concurrent fills can free a way. Admission reserves the way
   and starts its timer on the same edge. Registered one-hot set and way masks
-  enable its local tag and payload write one edge later. Cache fills broadcast the
+  enable its local tag write one edge later. Cache fills broadcast the
   entry data to all ways and use RAM byte enables to select the victim.
 - Every absent lookup increments the miss counter. The first miss for a VPN
   allocates one of 256 MSHR entries and one translation timer slot. Further
   misses matching that in-flight VPN increment the coalesced counter. Every
   miss fragment is discarded; no requester is replayed.
+- At allocation the timer stores the VPN, translated PPN and releasing set/way
+  together. The wheel reads its next slot one edge ahead, so the due register
+  drives the cache without a second miss-table lookup. A one-slot wheel forwards
+  the allocated record directly.
 - When the timer expires, exactly one mapping is inserted and the MSHR entry is
   released. A full hashed MSHR set and a timer-wheel slot collision are distinct
   capacity drops with distinct counters.

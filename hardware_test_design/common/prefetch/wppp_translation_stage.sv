@@ -119,8 +119,6 @@ module wppp_translation_stage #(
             logic [MSHR_SETS-1:0][MSHR_WAYS-1:0] mshr_valid;
             logic [VPN_WIDTH-1:0]
                 mshr_vpn [MSHR_SETS][MSHR_WAYS];
-            logic [PPN_WIDTH-1:0]
-                mshr_ppn [MSHR_SETS][MSHR_WAYS];
             logic [MSHR_SET_W-1:0] mshr_lookup_set;
             logic [VPN_WIDTH-1:0] mshr_row_vpn [MSHR_WAYS];
             logic [MSHR_WAYS-1:0] mshr_tag_match;
@@ -132,15 +130,21 @@ module wppp_translation_stage #(
             logic [MSHR_SETS-1:0] write_set_mask;
             logic [MSHR_WAYS-1:0] write_way_mask;
             logic [VPN_WIDTH-1:0] write_vpn;
-            logic [PPN_WIDTH-1:0] write_ppn;
             logic [MSHR_COUNT_W-1:0] mshr_occupancy;
             logic [MSHR_COUNT_W-1:0] mshr_highwater;
             logic lookup_saw_matching_fill;
 
             logic timer_valid [TRANSLATION_LATENCY];
-            logic [MSHR_SET_W-1:0] timer_set [TRANSLATION_LATENCY];
-            logic [MSHR_WAY_W-1:0] timer_way [TRANSLATION_LATENCY];
+            typedef struct packed {
+                logic [MSHR_SET_W-1:0] set_index;
+                logic [MSHR_WAY_W-1:0] way;
+                logic [VPN_WIDTH-1:0] vpn;
+                logic [PPN_WIDTH-1:0] ppn;
+            } fill_record_t;
+            fill_record_t allocation_record, due_fill;
+            logic timer_write;
             logic [TIMER_PTR_W-1:0] timer_ptr;
+            logic [TIMER_PTR_W-1:0] timer_next_ptr;
             logic timer_due_valid;
             logic timer_slot_available;
             logic timer_full_d;
@@ -293,16 +297,15 @@ module wppp_translation_stage #(
             assign mshr_match = |mshr_match_vec;
             assign mshr_free = |mshr_free_vec;
 
-            // Reserve the live slot on admission. Only the wide payload write
+            // Reserve the live slot on admission. Only the miss-table tag write
             // follows one edge later. The next lookup reads its row after that
             // edge, including a continuation of the same hint.
             always_ff @(posedge clk) begin
                 write_set_mask <= '0;
-                if (rst_n && !flush_req_i && !cache_flush_busy && mshr_allocate_event) begin
+                if (timer_write) begin
                     write_set_mask <= MSHR_SETS'(1) << mshr_lookup_set;
                     write_way_mask <= MSHR_WAYS'(1) << mshr_free_way;
                     write_vpn <= fragment_vpn;
-                    write_ppn <= translated_page_base[51:12];
                 end
             end
             for (genvar s = 0; s < MSHR_SETS; s++) begin : MSHR_SET
@@ -310,23 +313,37 @@ module wppp_translation_stage #(
                     always_ff @(posedge clk) begin
                         if (write_set_mask[s] && write_way_mask[w]) begin
                             mshr_vpn[s][w] <= write_vpn;
-                            mshr_ppn[s][w] <= write_ppn;
                         end
                     end
                 end
             end
 
-            assign timer_due_valid = timer_valid[timer_ptr] &&
-                !cache_flush_busy;
-            assign cache_insert_valid = timer_due_valid;
-            if (TRANSLATION_LATENCY == 1) begin : FILL_ON_WRITE
-                // The due edge is also the deferred payload write edge.
-                assign cache_insert_vpn = write_vpn;
-                assign cache_insert_ppn = write_ppn;
-            end else begin : FILL_FROM_TABLE
-                assign cache_insert_vpn = mshr_vpn[timer_set[timer_ptr]][timer_way[timer_ptr]];
-                assign cache_insert_ppn = mshr_ppn[timer_set[timer_ptr]][timer_way[timer_ptr]];
+            // Keep data and release identity together. Read the next slot one
+            // edge before expiry, leaving a registered VPN at cache arbitration.
+            assign allocation_record = '{set_index: mshr_lookup_set, way: mshr_free_way,
+                                          vpn: fragment_vpn, ppn: translated_page_base[51:12]};
+            assign timer_write = rst_n && !cache_flush_busy && !flush_req_i && mshr_allocate_event;
+            assign timer_next_ptr = (timer_ptr == TIMER_PTR_W'(TRANSLATION_LATENCY - 1)) ?
+                '0 : timer_ptr + 1'b1;
+            if (TRANSLATION_LATENCY == 1) begin : SINGLE_SLOT
+                // The newly allocated record is the next due record.
+                always_ff @(posedge clk) begin
+                    if (timer_write) due_fill <= allocation_record;
+                end
+            end else begin : TIMER_RAM
+                // The current write slot and next read slot are distinct,
+                // including at wraparound. Validity is cleared separately.
+                (* ramstyle = "M20K" *) fill_record_t records [TRANSLATION_LATENCY];
+                always_ff @(posedge clk) begin
+                    if (timer_write) records[timer_ptr] <= allocation_record;
+                    due_fill <= records[timer_next_ptr];
+                end
             end
+            assign timer_due_valid = timer_valid[timer_ptr] && rst_n &&
+                !cache_flush_busy && !flush_req_i;
+            assign cache_insert_valid = timer_due_valid;
+            assign cache_insert_vpn = due_fill.vpn;
+            assign cache_insert_ppn = due_fill.ppn;
             assign mshr_release_event =
                 timer_due_valid && cache_insert_ready;
             assign timer_slot_available =
@@ -603,14 +620,11 @@ module wppp_translation_stage #(
                         if (mshr_allocate_event) begin
                             mshr_valid[mshr_lookup_set][mshr_free_way] <= 1'b1;
                             timer_valid[timer_ptr] <= 1'b1;
-                            timer_set[timer_ptr] <= mshr_lookup_set;
-                            timer_way[timer_ptr] <= mshr_free_way;
                             unique_miss_count <= unique_miss_count + 1'b1;
                         end
 
                         if (mshr_release_event) begin
-                            mshr_valid[timer_set[timer_ptr]]
-                                      [timer_way[timer_ptr]] <= 1'b0;
+                            mshr_valid[due_fill.set_index][due_fill.way] <= 1'b0;
                             // Allocation may reuse the slot being serviced on
                             // this edge. Keep its new timer reachable instead
                             // of clearing it after the allocation above.
@@ -629,11 +643,7 @@ module wppp_translation_stage #(
                             mshr_highwater <= mshr_occupancy + 1'b1;
                         end
 
-                        if (timer_ptr == TIMER_PTR_W'(TRANSLATION_LATENCY - 1)) begin
-                            timer_ptr <= '0;
-                        end else begin
-                            timer_ptr <= timer_ptr + 1'b1;
-                        end
+                        timer_ptr <= timer_next_ptr;
                         if (cache_insert_commit) begin
                             insertion_count <= insertion_count + 1'b1;
                         end

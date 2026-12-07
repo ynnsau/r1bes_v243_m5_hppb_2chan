@@ -20,6 +20,8 @@ module wppp_atc_directed_tb #(
     wire [63:0] stats [0:16];
     int emissions = 0, simultaneous_reuse = 0, fill_lookup_stalls = 0;
     int cycle_number=0, first_allocation_cycle=-1, first_release_cycle=-1, first_commit_cycle=-1;
+    int expected_fill_edges [$];
+    int checked_fills = 0;
     logic [63:0] observed_addr [$];
     logic [15:0] observed_count [$];
     logic observed_sel [$];
@@ -36,6 +38,20 @@ module wppp_atc_directed_tb #(
     );
     always @(posedge clk) begin
         cycle_number++;
+        if (rst_n && test_name == "RUN_ATC_MAX_HINT") begin
+            if (dut.TRANSLATED.mshr_allocate_event)
+                expected_fill_edges.push_back(cycle_number + TEST_LATENCY);
+            if (dut.TRANSLATED.mshr_release_event) begin
+                check(expected_fill_edges.size() > 0, "extra timer return");
+                check(expected_fill_edges.pop_front() == cycle_number, "fill returned on the wrong edge");
+                check(dut.TRANSLATED.cache_insert_vpn === 36'h30000 + 36'(checked_fills) &&
+                      dut.TRANSLATED.cache_insert_ppn === 40'h20000 + 40'(checked_fills),
+                      "timer wrap returned the wrong page mapping");
+                checked_fills++;
+            end
+        end
+        if (rst_n && flush_req)
+            check(!dut.TRANSLATED.cache_insert_valid, "timer offered a fill on the flush edge");
         if(rst_n && dut.TRANSLATED.mshr_allocate_event && first_allocation_cycle<0)
             first_allocation_cycle=cycle_number;
         if(rst_n && dut.TRANSLATED.mshr_release_event && first_release_cycle<0)
@@ -155,6 +171,7 @@ module wppp_atc_directed_tb #(
         check(emissions==0 && stats[6]==0 && stats[8]==0 && stats[9]==0,"max hint dropped/misclassified work");
         send_hint(64'h30000fc0,65535,1); cycles(8000);
         check(emissions==1025,"max hint must emit 1025 page fragments");
+        check(checked_fills == 1025 && expected_fill_edges.size() == 0, "missing timed fills");
         expect_fragment(0,64'h20000fc0,1,1);
         for(int i=1;i<1025;i++) expect_fragment(i,64'h20000000+(64'(i)<<12),(i==1024)?62:64,1);
     endtask
@@ -290,6 +307,7 @@ module wppp_atc_directed_tb #(
     endtask
     task automatic flush_checks;
         logic [63:0] fill_before, miss_before;
+        logic [63:0] cancelled_before, va;
         // For default 440, exercise a timer slot beyond the old 8-bit sweep.
         if(TEST_LATENCY>300) begin
             while(dut.TRANSLATED.timer_ptr!=300) @(negedge clk);
@@ -316,6 +334,25 @@ module wppp_atc_directed_tb #(
         check(stats[1]==miss_before+1 && emissions==0,"flushed cache entry must miss");
         settle(); send_hint(64'h20000000,1); cycles(30);
         expect_fragment(0,64'h10000000,1);
+
+        // Cancel exactly on the read-ahead edge, then on the acceptance edge.
+        for (int lead = 1; lead >= 0; lead--) begin
+            va = 64'h42000000 + (64'(lead) << 12);
+            fill_before = stats[4];
+            cancelled_before = stats[11];
+            send_hint(va, 1);
+            do @(posedge clk); while (!dut.TRANSLATED.mshr_allocate_event);
+            repeat (TEST_LATENCY - 1 - lead) @(posedge clk);
+            flush_cache();
+            check(stats[4] == fill_before && stats[11] == cancelled_before + 1 &&
+                  status[16:8] == 0, "flush leaked a prefetched record");
+            send_hint(va, 1);
+            settle();
+            send_hint(va, 1);
+            cycles(20);
+            check(stats[4] == fill_before + 1, "refill after cancellation failed");
+            expect_fragment(emissions-1, va-translation_offset, 1);
+        end
     endtask
     task automatic fill_phases;
         logic [63:0] va, before_fill, before_unique;
