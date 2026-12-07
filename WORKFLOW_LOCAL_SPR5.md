@@ -19,7 +19,7 @@ Both fits target the 2.500 ns core period, a ready-engine warm hit at N+6, fill 
 
    ```bash
    make quartus-ip-check
-   SBATCH_ACCOUNT=def tools/run_spr5.sh simulation sim-validate
+   SRUN_ACCOUNT=def tools/run_spr5.sh simulation sim-validate
    ```
 
 3. Commit the validated change and push its branch. Verify the remote tip against the local SHA. The simulation receipt fingerprints the build inputs, including generated HDL.

@@ -13,6 +13,9 @@ set transcript_path [file normalize [file join $SIM_LOG_DIR "${SIM_RUN_NAME}.vsi
 transcript file $transcript_path
 
 set load_args [list -lib work -L altera_mf_ver -L altera_lnsim_ver ${TOP_LEVEL}_batch_opt]
+if {$TOP_LEVEL eq "wppp_atc_directed_tb" && "+RUN_ATC_MIN_LATENCY" in $VSIM_PLUSARGS} {
+    lset load_args end wppp_atc_min_latency_tb_batch_opt
+}
 foreach plusarg $VSIM_PLUSARGS {
     if {$plusarg ne ""} { lappend load_args $plusarg }
 }

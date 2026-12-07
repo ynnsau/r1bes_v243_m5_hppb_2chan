@@ -22,7 +22,7 @@ GATES = (
     ("sim-axi-controls", "AXI_CONTROL_LOG_DIR", 12, "pass", "PASS"),
     ("sim-axi-repro", "AXI_REPRO_LOG_DIR", 7, "pass", "PASS"),
     ("sim-integration-atc", "ATC_LOG_DIR", 1, "pass", "PASS"),
-    ("sim-atc-directed", "ATC_DIRECTED_LOG_DIR", 13, "pass", "PASS"),
+    ("sim-atc-directed", "ATC_DIRECTED_LOG_DIR", 14, "pass", "PASS"),
 )
 
 

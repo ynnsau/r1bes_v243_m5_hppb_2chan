@@ -127,7 +127,8 @@ were reached. No internal cache/MSHR state is forced.
 | `RUN_ATC_READY_RACE` | Ready withdrawn at the transfer edge; no unaccepted enqueue pulse and exactly one eventual accepted fragment. |
 | `RUN_ATC_FILL_PHASES` | Nine lookup timings around a due fill, including a request already in the RAM pipeline; exactly one unique admission/insertion and an eventual hit. |
 | `RUN_ATC_PAGES` | One-, two-, and three-page hints, selector retention, mixed hit/miss continuation, and fill/lookup overlap. |
-| `RUN_ATC_MSHR` | Same-VPN coalescing, eight-way hashed-set saturation, counted rejection, and reuse of a way freed during an outstanding lookup. |
+| `RUN_ATC_MIN_LATENCY` | A one-slot timer accepts four distinct mappings at a one-cycle service delay and returns each translated address on a warm lookup. |
+| `RUN_ATC_MSHR` | Same-VPN coalescing, eight-way hashed-set saturation, counted rejection, reuse of a way freed during an outstanding lookup, and flush between reservation and payload write. |
 | `RUN_ATC_REPLACEMENT` | Nine competing tags in one eight-way set, round-robin eviction/reinsertion, separate bank and high VA-tag bits. |
 | `RUN_ATC_RANGE` | Full-page exact fit, one-byte-short rejection at a page end, zero/overflow windows, invalid offset, malformed VA, and the 2^48 endpoint. |
 | `RUN_ATC_FLUSH` | Pending misses in timer slots above 255, arriving hints during sweep, blocked/queued fragments, cancellation accounting and subsequent cache miss. |

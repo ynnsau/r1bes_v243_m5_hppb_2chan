@@ -157,7 +157,9 @@ The production 64-bit software hint record is:
   byte against the exclusive upper bound. Zero-span and overflow windows reject.
 - The stage registers the MSHR set on lookup acceptance, reads its VPN tags,
   and compares them before miss classification. Classification uses current
-  way-valid bits so concurrent fills can free a way. Cache fills broadcast the
+  way-valid bits so concurrent fills can free a way. Admission reserves the way
+  and starts its timer on the same edge. Registered one-hot set and way masks
+  enable its local tag and payload write one edge later. Cache fills broadcast the
   entry data to all ways and use RAM byte enables to select the victim.
 - Every absent lookup increments the miss counter. The first miss for a VPN
   allocates one of 256 MSHR entries and one translation timer slot. Further

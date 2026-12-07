@@ -129,6 +129,10 @@ module wppp_translation_stage #(
             logic mshr_match;
             logic mshr_free;
             logic [MSHR_WAY_W-1:0] mshr_free_way;
+            logic [MSHR_SETS-1:0] write_set_mask;
+            logic [MSHR_WAYS-1:0] write_way_mask;
+            logic [VPN_WIDTH-1:0] write_vpn;
+            logic [PPN_WIDTH-1:0] write_ppn;
             logic [MSHR_COUNT_W-1:0] mshr_occupancy;
             logic [MSHR_COUNT_W-1:0] mshr_highwater;
             logic lookup_saw_matching_fill;
@@ -288,13 +292,41 @@ module wppp_translation_stage #(
 
             assign mshr_match = |mshr_match_vec;
             assign mshr_free = |mshr_free_vec;
+
+            // Reserve the live slot on admission. Only the wide payload write
+            // follows one edge later. The next lookup reads its row after that
+            // edge, including a continuation of the same hint.
+            always_ff @(posedge clk) begin
+                write_set_mask <= '0;
+                if (rst_n && !flush_req_i && !cache_flush_busy && mshr_allocate_event) begin
+                    write_set_mask <= MSHR_SETS'(1) << mshr_lookup_set;
+                    write_way_mask <= MSHR_WAYS'(1) << mshr_free_way;
+                    write_vpn <= fragment_vpn;
+                    write_ppn <= translated_page_base[51:12];
+                end
+            end
+            for (genvar s = 0; s < MSHR_SETS; s++) begin : MSHR_SET
+                for (genvar w = 0; w < MSHR_WAYS; w++) begin : MSHR_WAY
+                    always_ff @(posedge clk) begin
+                        if (write_set_mask[s] && write_way_mask[w]) begin
+                            mshr_vpn[s][w] <= write_vpn;
+                            mshr_ppn[s][w] <= write_ppn;
+                        end
+                    end
+                end
+            end
+
             assign timer_due_valid = timer_valid[timer_ptr] &&
                 !cache_flush_busy;
             assign cache_insert_valid = timer_due_valid;
-            assign cache_insert_vpn =
-                mshr_vpn[timer_set[timer_ptr]][timer_way[timer_ptr]];
-            assign cache_insert_ppn =
-                mshr_ppn[timer_set[timer_ptr]][timer_way[timer_ptr]];
+            if (TRANSLATION_LATENCY == 1) begin : FILL_ON_WRITE
+                // The due edge is also the deferred payload write edge.
+                assign cache_insert_vpn = write_vpn;
+                assign cache_insert_ppn = write_ppn;
+            end else begin : FILL_FROM_TABLE
+                assign cache_insert_vpn = mshr_vpn[timer_set[timer_ptr]][timer_way[timer_ptr]];
+                assign cache_insert_ppn = mshr_ppn[timer_set[timer_ptr]][timer_way[timer_ptr]];
+            end
             assign mshr_release_event =
                 timer_due_valid && cache_insert_ready;
             assign timer_slot_available =
@@ -570,10 +602,6 @@ module wppp_translation_stage #(
 
                         if (mshr_allocate_event) begin
                             mshr_valid[mshr_lookup_set][mshr_free_way] <= 1'b1;
-                            mshr_vpn[mshr_lookup_set][mshr_free_way] <=
-                                fragment_vpn;
-                            mshr_ppn[mshr_lookup_set][mshr_free_way] <=
-                                translated_page_base[51:12];
                             timer_valid[timer_ptr] <= 1'b1;
                             timer_set[timer_ptr] <= mshr_lookup_set;
                             timer_way[timer_ptr] <= mshr_free_way;

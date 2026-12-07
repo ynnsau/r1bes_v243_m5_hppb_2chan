@@ -6,6 +6,10 @@ in the relevant simulation README.
 
 ## 2026-12-06
 
+### ATC miss-table write timing
+
+On the AXI-fixed six-cycle design, a miss reserves its way immediately and writes the wide payload one edge later through registered one-hot set and way masks. The one-cycle timer forwards the pending payload. Directed simulation covers flush on that write edge and exact data return at the shortest supported service delay.
+
 ### HPPB FIFO and shared AXI fixes
 
 HPPB now reserves a FIFO slot for each accepted read until its line is dequeued for writing. The nested muxes hold stalled AR/AW grants and send R/B backpressure from the tagged leaf. In the original contention workload, all 320 HPPB lines and all 240 WPPP pushes completed with their expected data. The single-beat port keeps its existing fixed priority for fresh grants.

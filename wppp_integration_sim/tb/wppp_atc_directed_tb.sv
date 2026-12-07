@@ -200,6 +200,37 @@ module wppp_atc_directed_tb #(
         settle();
         check(stats[3] == 18 && stats[4] == 18 && stats[8] == 1,
               "in-flight MSHR set read lost or duplicated a fill");
+
+        // Flush on the edge when the reserved miss writes its wide payload.
+        send_hint(64'h71ffe000, 1);
+        do @(posedge clk); while (!dut.TRANSLATED.mshr_allocate_event);
+        flush_cache();
+        settle();
+        check(status[16:8] == 0 && stats[11] == 1 && stats[4] == 18,
+              "flush of reserved slot leaked a fill or lost cancellation");
+        send_hint(64'h71ffe000, 1);
+        settle();
+        send_hint(64'h71ffe000, 1);
+        cycles(20);
+        check(stats[3] == 20 && stats[4] == 19, "reserved slot could not be reused");
+        expect_fragment(emissions-1, 64'h61ffe000, 1);
+    endtask
+
+    task automatic minimum_latency;
+        check(TEST_LATENCY == 1, "minimum-latency test must elaborate a one-slot wheel");
+        for (int i = 0; i < 4; i++)
+            send_hint(collision_va(i), 1);
+        settle();
+        check(first_release_cycle == first_allocation_cycle + 1 &&
+              first_commit_cycle == first_allocation_cycle + 2,
+              "one-slot wheel returned the mapping on the wrong edge");
+        check(stats[3] == 4 && stats[4] == 4 && emissions == 0, "one-slot fills lost");
+        for (int i = 0; i < 4; i++)
+            send_hint(collision_va(i), 1);
+        settle();
+        check(emissions == 4 && stats[3] == 4, "one-slot fills returned stale mappings");
+        for (int i = 0; i < 4; i++)
+            expect_fragment(i, collision_va(i)-translation_offset, 1);
     endtask
     task automatic replacement;
         // The highest bank/row is shared; toggling VA[27] changes only the tag.
@@ -492,6 +523,7 @@ module wppp_atc_directed_tb #(
         if($test$plusargs("RUN_ATC_PAGES")) test_name="RUN_ATC_PAGES";
         else if($test$plusargs("RUN_ATC_MAX_HINT")) test_name="RUN_ATC_MAX_HINT";
         else if($test$plusargs("RUN_ATC_MSHR")) test_name="RUN_ATC_MSHR";
+        else if($test$plusargs("RUN_ATC_MIN_LATENCY")) test_name="RUN_ATC_MIN_LATENCY";
         else if($test$plusargs("RUN_ATC_REPLACEMENT")) test_name="RUN_ATC_REPLACEMENT";
         else if($test$plusargs("RUN_ATC_RANGE")) test_name="RUN_ATC_RANGE";
         else if($test$plusargs("RUN_ATC_FLUSH")) test_name="RUN_ATC_FLUSH";
@@ -506,6 +538,7 @@ module wppp_atc_directed_tb #(
         case(test_name)
             "RUN_ATC_PAGES":pages(); "RUN_ATC_MAX_HINT":max_hint();
             "RUN_ATC_HIT_LATENCY":hit_latency();
+            "RUN_ATC_MIN_LATENCY":minimum_latency();
             "RUN_ATC_MSHR":mshr(); "RUN_ATC_REPLACEMENT":replacement();
             "RUN_ATC_RANGE":range_checks(); "RUN_ATC_FLUSH":flush_checks();
             "RUN_ATC_FILL_PHASES":fill_phases(); "RUN_ATC_READY_RACE":ready_race(); "RUN_ATC_PRESSURE":pressure(); "RUN_ATC_STATS_CDC":stats_cdc_checks();
@@ -515,4 +548,8 @@ module wppp_atc_directed_tb #(
         $finish;
     end
     initial begin #10000000; $fatal(1,"WPPP_TEST_FAIL: watchdog"); end
+endmodule
+
+module wppp_atc_min_latency_tb;
+    wppp_atc_directed_tb #(.TEST_LATENCY(1)) tb();
 endmodule
