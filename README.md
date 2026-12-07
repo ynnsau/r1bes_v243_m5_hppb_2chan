@@ -110,6 +110,7 @@ repository; notification failures do not change the build result.
 - [Documentation ownership map](docs/README.md)
 - [Engineering handoff](PROJECT.md)
 - [Required workflow and acceptance gates](WORKFLOW.md)
+- [Per-change simulation, push and SPR5 compile handoff](WORKFLOW_LOCAL_SPR5.md)
 - [Local machine setup](README_LOCAL_MACHINE.md)
 - [Known issue index](BUG.md)
 - [Reverse-chronological change log](CHANGE.md)
