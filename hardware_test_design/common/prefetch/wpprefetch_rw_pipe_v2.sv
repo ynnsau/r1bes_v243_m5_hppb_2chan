@@ -65,6 +65,7 @@ logic [31:0] success_count;
 logic write_lut, read_lut;
 logic range_drop, read_error, response_ready;
 logic [31:0] abort_count;
+logic [1:0] abort_delta;
 logic lut_valid, lut_in_use;
 logic [31:0] request_count;
 wppprefetch_rw_state_t filter_state, next_filter_state;
@@ -76,10 +77,14 @@ wppprefetch_rw_pipe_t hb2ncp_pipe; // stage register
 assign prefetch_ok_cnt = {32'b00000000, success_count}; // statistics output
 assign prefetch_abt_cnt = {32'b0, abort_count};
 always_ff @(posedge axi4_mm_clk) begin
-    if (!axi4_mm_rst_n)
+    if (!axi4_mm_rst_n) begin
+        abort_delta <= '0;
         abort_count <= '0;
-    else
-        abort_count <= abort_count + 32'(range_drop) + 32'(read_error);
+    end else begin
+        // A failed response can coincide with dropping a different hint.
+        abort_delta <= 2'(range_drop) + 2'(read_error);
+        abort_count <= abort_count + 32'(abort_delta);
+    end
 end
 
 

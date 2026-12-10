@@ -548,6 +548,34 @@ module wppp_tb;
         repeat (20) @(negedge clk);
         if (prefetch_abt_cnt!=2 || prefetch_ok_cnt!=2 || dut.lut_inst.id2addr_valids!='0)
             record_error("failed read was forwarded or did not release its ID");
+        // Two error responses on successive edges. On the first edge the
+        // request side also rejects an unrelated, out-of-window hint.
+        enqueue_hint(CXL_BASE + 64'h6000, 2);
+        wait_for_reads(6, DEFAULT_TIMEOUT);
+        enqueue_hint(CXL_BASE + CXL_SIZE, 1);
+        while (!dut.range_drop) @(negedge clk);
+        req = request_queue.pop_front();
+        read_channel.rid = req.id;
+        read_channel.rresp = 2'b10;
+        read_channel.rvalid = 1;
+        @(posedge clk);
+        if (!(dut.range_drop && dut.read_error))
+            record_error("range drop and failed response did not coincide");
+        @(negedge clk);
+        if (prefetch_abt_cnt !== 64'd2)
+            record_error("abort count advanced before its registered delta");
+        req = request_queue.pop_front();
+        read_channel.rid = req.id;
+        @(posedge clk);
+        if (!dut.read_error || dut.range_drop)
+            record_error("second error response did not transfer alone");
+        end_response_stream();
+        if (prefetch_abt_cnt !== 64'd4)
+            record_error("simultaneous abort events did not add two");
+        @(negedge clk);
+        if (prefetch_abt_cnt !== 64'd5 || prefetch_ok_cnt !== 64'd2 ||
+            dut.lut_inst.id2addr_valids !== '0)
+            record_error("consecutive abort events were lost or forwarded");
         finish_test("RUN_READ_ERRORS");
     endtask
 

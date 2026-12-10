@@ -308,7 +308,7 @@ module wppp_atc_directed_tb #(
               "a window ending one byte short must reject the last cache line");
     endtask
     task automatic flush_checks;
-        logic [63:0] fill_before, miss_before;
+        logic [63:0] fill_before, miss_before, drops_before;
         logic [63:0] cancelled_before, va;
         // For default 440, exercise a timer slot beyond the old 8-bit sweep.
         if(TEST_LATENCY>300) begin
@@ -328,10 +328,29 @@ module wppp_atc_directed_tb #(
         ready0=0; send_hint(64'h20000000,1);
         cycles(30);
         check(dut.TRANSLATED.hint_state==dut.TRANSLATED.HINT_EMIT,"blocked emit state not reached");
-        send_hint(64'h20000040,1); send_hint(64'h20000080,1); cycles(5);
-        fill_before=stats[4]; flush_cache(); ready0=1; cycles(2*TEST_LATENCY+20);
+        repeat (32) send_hint(64'h20000040, 1);
+        cycles(3);
+        check(dut.TRANSLATED.hint_fifo_full, "flush test did not fill the hint FIFO");
+        drops_before = stats[10];
+        fill_before = stats[4];
+        @(negedge clk);
+        flush_req = 1; hint_valid = 1; hint_address = 64'h20000080; hint_count = 1;
+        @(negedge clk);
+        check(stats[10] == drops_before, "flush counter advanced before its registered delta");
+        flush_req = 0;
+        @(negedge clk);
+        check(stats[10] == drops_before + 34, "flush lost a queued, active or arriving hint");
+        @(negedge clk);
+        check(stats[10] == drops_before + 35, "first consecutive drop was lost");
+        hint_address = 64'h20000081; // Malformed hint during flush.
+        @(negedge clk);
+        check(stats[10] == drops_before + 36, "second consecutive drop was lost");
+        hint_valid = 0; hint_count = 0;
+        @(negedge clk);
+        check(stats[10] == drops_before + 36, "malformed hint counted as a flush drop");
+        wait (!flush_busy); ready0 = 1; cycles(2*TEST_LATENCY+20);
+        check(status[2] && stats[10] == drops_before + 36, "flush completion exposed the wrong count");
         check(emissions==0 && stats[4]==fill_before,"flush leaked blocked or queued pre-engine work");
-        check(stats[10]>=4,"flush must account for blocked fragment plus queued hints");
         miss_before=stats[1]; send_hint(64'h20000000,1); cycles(30);
         check(stats[1]==miss_before+1 && emissions==0,"flushed cache entry must miss");
         settle(); send_hint(64'h20000000,1); cycles(30);
