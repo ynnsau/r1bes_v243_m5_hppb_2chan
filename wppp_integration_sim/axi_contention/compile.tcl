@@ -26,7 +26,12 @@ lappend sources [file join $common axi_arbiter axi_arbiter.sv] \
     [file join $common hot_page_push hot_page_push.sv] \
     {*}[glob [file join $fifo fifo_* synth fifo_hppb_fifo_*.v]] \
     [file join $fifo synth fifo_hppb.v] mux_tree.sv mux_engines_tb.sv mux_response_tb.sv
+set tops {mux_engines_tb mux_response_tb}
+if {[file exists [file join $root wppp_integration_sim axi_contention mux_cxl_write_tb.sv]]} {
+    lappend sources mux_cxl_write_tb.sv
+    lappend tops mux_cxl_write_tb
+}
 vlog -sv -work work {*}$sources
-foreach top {mux_engines_tb mux_response_tb} {
+foreach top $tops {
     vopt -noincr -L altera_mf_ver -L altera_lnsim_ver work.$top -o ${top}_batch_opt
 }

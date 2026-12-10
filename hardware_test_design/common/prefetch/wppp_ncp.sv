@@ -170,6 +170,7 @@ import wppprefetch_pkg::*;
     output logic                      bready,
 
     input wppprefetch_rw_pipe_t filter2ncp_pipe,
+    output logic response_ready,
     output logic [31:0] success_count
 ); // contain mini pipe
 
@@ -189,10 +190,11 @@ assign  bready       = '1	; // always ready to accept write response
 /* internal */
 logic full, empty;
 logic fifo_enq, fifo_deq;
-(* preserve_for_debug *) logic [6:0] curr_fifo_size;
+(* preserve_for_debug *) logic [7:0] curr_fifo_size;
 logic [31:0] success_cnt_r;
 ncp_fifo_t ncp_fifo_in, ncp_fifo_out;
-wppprefetch_rw_state_t ncp_state, next_ncp_state;
+logic aw_taken, w_taken, aw_fire, w_fire;
+logic drain_after_reset;
 
 assign success_count = success_cnt_r;
 
@@ -210,72 +212,42 @@ fifo_128w_588d resp2ncp_fifo(
 
 // fifo enqueue drivers
 always_comb begin
-    fifo_enq = filter2ncp_pipe.push_valid & ~full;
+    fifo_enq = axi4_mm_rst_n && !drain_after_reset && filter2ncp_pipe.push_valid && !full;
     ncp_fifo_in.id = filter2ncp_pipe.push_id;
     ncp_fifo_in.addr = filter2ncp_pipe.push_addr;
     ncp_fifo_in.data = filter2ncp_pipe.push_data;
 end
 
+// A matched return spends three clocks in the R-to-NCP pipeline. Leave
+// four free slots before withdrawing RREADY, including a cycle of margin.
+assign response_ready = axi4_mm_rst_n && !drain_after_reset &&
+                        !full && (curr_fifo_size < 8'd252);
+assign awvalid = axi4_mm_rst_n && !empty && !drain_after_reset && !aw_taken;
+assign wvalid  = axi4_mm_rst_n && !empty && !drain_after_reset && !w_taken;
+assign awid    = ncp_fifo_out.id;
+assign awaddr  = ncp_fifo_out.addr;
+assign awuser  = 7'b0100010;
+assign wdata   = ncp_fifo_out.data;
+assign wstrb   = '1;
+assign wlast   = 1'b1;
+assign aw_fire = awvalid && awready;
+assign w_fire  = wvalid && wready;
+assign fifo_deq = !empty && (drain_after_reset ||
+                  ((aw_taken || aw_fire) && (w_taken || w_fire)));
+
 always_ff @(posedge axi4_mm_clk) begin
     if (!axi4_mm_rst_n) begin
-        ncp_state <= NCP_WRITE;
+        aw_taken <= 1'b0;
+        w_taken <= 1'b0;
         success_cnt_r <= '0;
-    end
-    else begin
-        ncp_state <= next_ncp_state;
-        unique case(ncp_state)
-            NCP_WRITE_DATA: begin
-                if (wready & wvalid) begin
-                    success_cnt_r <= success_cnt_r + 1;
-                end
-            end
-            default:;
-        endcase
+        drain_after_reset <= 1'b1;
+    end else begin
+        // This FIFO IP has no clear pin. Discard pre-reset packets before
+        // accepting new responses, including a packet with one half sent.
+        if (empty) drain_after_reset <= 1'b0;
+        aw_taken <= !fifo_deq && (aw_taken || aw_fire);
+        w_taken <= !fifo_deq && (w_taken || w_fire);
+        if (w_fire) success_cnt_r <= success_cnt_r + 1'b1;
     end
 end
-
-/* state output */
-always_comb begin
-    awvalid = '0;
-    awuser = 7'b0100010; // NCP to host
-    awid = '0;
-    awaddr = '0;
-    wvalid = '0;
-    wstrb = 64'hFFFFFFFFFFFFFFFF; // all bytes valid
-    wlast = 1'b1;
-    wdata = '0;
-    unique case(ncp_state)
-        NCP_WRITE: begin
-            awvalid = (~empty); // only valid when fifo is not empty
-            awid = ncp_fifo_out.id;
-            awaddr = ncp_fifo_out.addr;
-        end
-        NCP_WRITE_DATA: begin
-            wvalid = 1'b1;
-            wdata = ncp_fifo_out.data;
-        end
-        default:;
-    endcase
-end
-
-/* state update */
-always_comb begin
-    next_ncp_state = ncp_state;
-    fifo_deq = 1'b0;
-    unique case(ncp_state)
-        NCP_WRITE: begin
-            if (awready & awvalid) begin
-                next_ncp_state = NCP_WRITE_DATA;
-            end
-        end
-        NCP_WRITE_DATA: begin
-            if (wready & wvalid) begin
-                fifo_deq = (~empty); // dequeue when fifo is not empty
-                next_ncp_state = NCP_WRITE;
-            end
-        end
-        default:;
-    endcase
-end
-
 endmodule

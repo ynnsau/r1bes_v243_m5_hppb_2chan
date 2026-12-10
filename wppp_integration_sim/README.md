@@ -59,7 +59,7 @@ with fixed latency. It checks address range, one-beat 64-byte request shape,
 and `aruser=6'b110000`. The CPU sinks are intentionally separate: a WPPP read
 comes from device memory, while the final NCP write goes to host memory.
 
-The behavioral FIFO and LUT models are reused from `wppp_sim`.
+The integration file list uses the generated 256-entry engine FIFOs and read-ID RAM. The standalone engine suite also provides behavioral models.
 
 The production translated-path top compiles the generated simulation wrappers
 and cores for `fifo_81b_32d` and `bram_b512_d16384`. The load step uses the
@@ -114,6 +114,7 @@ ATC integration and directed test targets.
 | `RUN_INT_OUT_OF_ORDER` | Stress | Captures four requests from each engine, returns each channel in reverse ID order, and checks LUT-based address/data restoration. |
 | `RUN_INT_HINT_SEQUENCE` | Stress | Checks an off-page write, sparse/zero slots, two safely separated hint lines, selector continuity, both engines, and exact copied data. |
 | `RUN_INT_ATC_COLD_HIT` | ATC | Uses the production 48/16 record: the first reference misses and is dropped, delayed service inserts one translation, and a repeated reference hits and completes exact fake-MC-to-CPU copies. |
+| `RUN_INT_ATC_ENGINE_STALL` | ATC | Both sinks take W first and stall AW until both engines throttle R. After release, check 320 distinct cachelines per port and ten cold/warm pages. |
 
 `wppp_atc_directed_tb` uses full production cache geometry, generated RAM/FIFO
 models, the translation stage, hint snoop, and statistics CDC. It drives public

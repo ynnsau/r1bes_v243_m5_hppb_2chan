@@ -61,8 +61,7 @@ channels: AW and W are presented and accepted in the same clock cycle. The
 hint snoop relies on that rule by qualifying capture with AWVALID and sampling
 WDATA in that cycle. It does not buffer or independently associate host AW and
 W, so a producer that separates those handshakes is outside the current
-integration contract. WPPP's outgoing NCP writer is different: it intentionally
-handshakes AW before offering W.
+integration contract. WPPP's outgoing NCP writer allows either AW/W transfer order.
 
 Translation is `PA = VA - csr_wppp_translation_offset`; the software-supplied
 offset is page aligned, changes only at very low frequency, and requires a
@@ -89,21 +88,22 @@ For cacheline index `n`, the read address is `translated_address + n * 64`.
   differs from the older host-biased implementation.
 - Each FIFO head is copied into an active-hint register and popped once. If AR
   is backpressured, a pending register holds VALID, ID, and address stable;
-  active count/index state retires only on handshake.
+  the engine discards an unissued remainder if its window becomes invalid.
 - Only `arid[9:0]` carries WPPP ownership. The LUT blocks reuse while the next
   ID remains valid and naturally supports out-of-order responses.
-- `wppp_hb_resp` accepts every `rvalid` because `rready` is tied high. It does
-  not currently reject non-OK `rresp`, validate `rlast`, or use `ruser`.
-- The write stage emits AW before W and waits independently for each
-  handshake. It does not wait for B before starting the next FIFO entry;
-  `bready` is tied high.
+- `wppp_hb_resp` backpressures R before the response FIFO fills, releases
+  each matched ID, and forwards OKAY/EXOKAY payloads. It discards SLVERR/DECERR
+  payloads. The design assumes single-beat returns.
+- The writer holds the FIFO head until AW and W both transfer. The final
+  CXL merge buffers one address so an AW-first HPPB client can present W
+  when external AWREADY is low. BREADY stays high.
 - NCP writes use all 64 byte strobes and `awuser=7'b0100010`. The local
   `axi_ports.awuser` field is only six bits, so Questa reports a width mismatch
   and the MSB is truncated at this integration boundary. That MSB is zero in
   the current constant, so the numeric value is preserved; the declaration
   mismatch remains an open cleanup/contract issue in `BUG.md`.
 - `prefetch_ok_cnt` counts completed W handshakes. It does not prove a
-  successful B response. `prefetch_abt_cnt` is tied to zero in v2.
+  successful B response. `prefetch_abt_cnt` counts rejected fragment remainders and matched read errors.
 
 ## Capacity and Generated IP
 
@@ -125,9 +125,8 @@ arrays into registers; see `WPPP-ATC-RAM-013` for the synthesis comparison.
 The hint FIFO is 73 bits wide and the response-to-NCP FIFO is 588 bits wide.
 Both checked-in `.ip` descriptors now request depth 256, despite historical
 module names that refer to older shapes. Their descriptors expose 8-bit
-`usedw`; active RTL connects only 5 and 7 bits respectively. Those occupancy
-signals are debug-only, but the mismatch must be reviewed whenever IP is
-regenerated.
+`usedw`. The engine uses all eight response occupancy bits for R backpressure.
+The hint FIFO exposes five debug occupancy bits and uses its full flag for admission.
 
 The ownership table provides 1024 active ID slots backed by a 4096x64 RAM.
 Only the low 1024 entries are addressed. `csr_flush_lut` clears validity but
@@ -147,7 +146,7 @@ a fixed-offset translation-cache emulator, with the following boundaries:
 | Four banks, 16K sets per bank, eight ways, 2 GiB reach (p. 8) | This 1 GiB variant uses 2 banks and 16K sets per bank. Tags omit PASID. Round-robin replacement and 256 MSHRs are implementation choices. |
 | Three-cycle hit and average 1.1 us ATS service (p. 8) | With engine ready, accepted lookup at edge N reaches engine acceptance at N+8. Miss service is fixed at 440 cycles plus one RAM commit cycle; it does not model ATS variability. The shared FSM is not four concurrent lookup lanes. |
 | Per-process drain and invalidation protecting writes/remapping (p. 7) | Global ATC flush cancels translation work and sweeps cache; already-issued engine work continues. No end-to-end drain acknowledgement or selective invalidation. |
-| Forward read responses as NCP writes (p. 8) | Existing finite response buffering can drop prefetches when full, without a dedicated counter; see `WPPP-NCP-OVERFLOW-012`. |
+| Forward read responses as NCP writes (p. 8) | Successful returns flow through a backpressured response FIFO. Matched read errors are counted and discarded. |
 | 400 MHz implementation and workload ATC hit rates (pp. 8, 10) | Frequency requires fresh timing evidence. Directed functional simulation does not establish workload hit rates or speedups. |
 
 For a warm, in-range fragment with a ready engine, N is the accepted cache
@@ -167,18 +166,12 @@ accepts the fill at allocation+440 and commits it one cycle later.
   its source/destination addresses, then check consecutive migration events
   for loss or duplication. See the [measured path](logs/timing_1g_2bank_410528.xqd37d/expanded/non_atc.rpt)
   and [address handler](hardware_test_design/common/hot_page_push/hot_page_addr_handler.sv).
-- The production translation stage rejects an out-of-range PA fragment before
-  engine admission. The standalone direct-engine range-head reproducer remains
-  relevant to legacy/direct users of the engine interface.
 - Production-mode end-to-end and directed cache tests are maintained separately
   from the legacy AXI tests; see `WPPP-TCACHE-008` and current regression JSON.
 - This remains a fixed-offset, single-address-space emulator. There is no
   PASID, ATS requester, arbitrary mapping backend, or downstream drain.
 - A 65,535-line hint can occupy the single front end for 1,025 page lookups;
   ingress pressure can cause counted drops. Bank count is not lookup width.
-- Downstream NCP response FIFO overflow causes additional, currently uncounted
-  prefetch losses. Maximum-count translation support does not guarantee that
-  every admitted line reaches the CPU.
 - The paired AW/W hint-write behavior is an explicit project integration
   assumption, not general AXI-channel support. The AXI integration simulation
   drives and checks that contract, but the RTL has no recovery if a future

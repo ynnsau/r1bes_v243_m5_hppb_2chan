@@ -15,13 +15,13 @@ from workflow_guard import read_json, require_same, source_manifest, utc_now, wr
 # target, suite output variable, expected case count, summary status/case status
 GATES = (
     ("test-tools", None, 0, None, None),
-    ("sim-full", "FULL_LOG_DIR", 7, "pass", "PASS"),
-    ("sim-repro", "REPRO_LOG_DIR", 1, "xfail", "XFAIL"),
+    ("sim-full", "FULL_LOG_DIR", 9, "pass", "PASS"),
+    ("sim-repro", "REPRO_LOG_DIR", 1, "pass", "PASS"),
     ("sim-integration-full", "FULL_LOG_DIR", 5, "pass", "PASS"),
     ("sim-integration-stress", "STRESS_LOG_DIR", 4, "pass", "PASS"),
-    ("sim-axi-controls", "AXI_CONTROL_LOG_DIR", 12, "pass", "PASS"),
+    ("sim-axi-controls", "AXI_CONTROL_LOG_DIR", 13, "pass", "PASS"),
     ("sim-axi-repro", "AXI_REPRO_LOG_DIR", 7, "pass", "PASS"),
-    ("sim-integration-atc", "ATC_LOG_DIR", 1, "pass", "PASS"),
+    ("sim-integration-atc", "ATC_LOG_DIR", 2, "pass", "PASS"),
     ("sim-atc-directed", "ATC_DIRECTED_LOG_DIR", 15, "pass", "PASS"),
 )
 

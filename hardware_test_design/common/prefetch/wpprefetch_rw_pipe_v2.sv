@@ -63,6 +63,8 @@ logic [9:0] curr_rid;
 logic [63:0] push_page_addr_r, filter_addr_r;
 logic [31:0] success_count;
 logic write_lut, read_lut;
+logic range_drop, read_error, response_ready;
+logic [31:0] abort_count;
 logic lut_valid, lut_in_use;
 logic [31:0] request_count;
 wppprefetch_rw_state_t filter_state, next_filter_state;
@@ -72,7 +74,13 @@ wppprefetch_rw_pipe_t hb2ncp_pipe; // stage register
 
 
 assign prefetch_ok_cnt = {32'b00000000, success_count}; // statistics output
-assign prefetch_abt_cnt = 64'b0; // not implemented yet
+assign prefetch_abt_cnt = {32'b0, abort_count};
+always_ff @(posedge axi4_mm_clk) begin
+    if (!axi4_mm_rst_n)
+        abort_count <= '0;
+    else
+        abort_count <= abort_count + 32'(range_drop) + 32'(read_error);
+end
 
 
 
@@ -131,6 +139,7 @@ wppp_hb_req hb_req_inst(
 
     .lut_in_use(lut_in_use),
     .abort_op(abort_op),
+    .range_drop(range_drop),
     .write_lut(write_lut),
     .hint_fifo_drop_count(hint_fifo_drop_count),
     .hint_fifo_full_cycle_count(hint_fifo_full_cycle_count),
@@ -153,6 +162,8 @@ wppp_hb_resp hb_resp_inst(
     .ruser(wppp_axi_r_ch.ruser),
     .rvalid(wppp_axi_r_ch.rvalid),
     .rready(wppp_axi_r_ch.rready),
+    .response_ready(response_ready),
+    .read_error(read_error),
     .read_lut(read_lut),
     .curr_rid(curr_rid),
     .lut_valid(lut_valid),
@@ -191,10 +202,12 @@ generate
             .bvalid(wppp_axi_w_ch.bvalid),
             .bready(wppp_axi_w_ch.bready),
             .filter2ncp_pipe(hb2ncp_pipe),
+            .response_ready(response_ready),
             .success_count(success_count)
         );
     end
     else begin
+        assign response_ready = axi4_mm_rst_n;
         wppp_ncp ncp_inst(
             .axi4_mm_clk(axi4_mm_clk),
             .axi4_mm_rst_n(axi4_mm_rst_n),

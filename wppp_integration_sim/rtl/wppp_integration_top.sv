@@ -196,7 +196,7 @@ module wppp_integration_top #(
     axi_r_stub hppb_r_stub_1 (.axi_r_ch(hppb_idle1_ports.ar_req));
     axi_w_stub hppb_w_stub_1 (.axi_w_ch(hppb_idle1_ports.aw_req));
 
-    axi_arbiter #(.ARB_BIT_POS(11)) final_arbiter_0 (
+    cxl_axi_arbiter final_arbiter_0 (
         .axi4_mm_clk(clk),
         .axi4_mm_rst_n(rst_n),
         .axi_r_ch(cxl_wppp0_r_ch),
@@ -207,7 +207,7 @@ module wppp_integration_top #(
         .p1_axi_w_ch(hppb_idle0_ports.aw_resp)
     );
 
-    axi_arbiter #(.ARB_BIT_POS(11)) final_arbiter_1 (
+    cxl_axi_arbiter final_arbiter_1 (
         .axi4_mm_clk(clk),
         .axi4_mm_rst_n(rst_n),
         .axi_r_ch(cxl_wppp1_r_ch),

@@ -64,8 +64,8 @@ migration state has no connection to WPPP hint lookup or cache insertion.
 - `wppp_hb_resp.sv`: accepts out-of-order responses, obtains the original
   address from the LUT RAM, and aligns it with the payload through two stages.
 - `wppp_ncp.sv`: contains both the inactive FSM implementation and active
-  `wppp_ncp_pipe`. The active module queues response tuples, sends AW followed
-  by W, and increments `success_count` on W handshake.
+  `wppp_ncp_pipe`. The active module queues response tuples, holds AW and W independently until each transfers,
+  and increments `success_count` on W handshake.
 - `wppp_filter_check.sv`: implemented source but bypassed by the v2 wrapper.
 
 ## Stable Invariants
@@ -73,13 +73,13 @@ migration state has no connection to WPPP hint lookup or cache insertion.
 - A hint describes contiguous 64-byte cachelines.
 - An AR handshake and LUT insertion are atomic (`write_lut = arvalid && arready`).
 - FIFO-head ownership transfers once into the active-hint register. The active
-  hint retires only after its final AR handshake.
+  hint retires on its final AR handshake or when its remaining lines fail the range check.
 - Once ARVALID has been sampled with ARREADY low, ARVALID, ARID, ARADDR, and
   attributes remain stable until acceptance.
 - A response ID is not reusable while its valid bit is set.
 - Response ordering need not match request ordering.
 - Each accepted response produces at most one NCP FIFO entry.
-- NCP AW must complete before its W payload is offered.
+- NCP retires one FIFO entry once both AW and W have transferred. The final CXL arbiter buffers a selected address to support either external order.
 - `csr_flush_lut` invalidates all outstanding ownership entries; software must
   coordinate it with traffic because late responses are then discarded.
 
@@ -94,7 +94,7 @@ migration state has no connection to WPPP hint lookup or cache insertion.
 - The translated PA guard uses
   `[cxl_start_pa, cxl_start_pa + csr_addr_ub)` and checks the complete page
   fragment with 65-bit arithmetic. `csr_addr_lb` remains unused.
-- Read errors and malformed `rlast` are not surfaced.
+- A matched SLVERR/DECERR releases the ID and increments the abort counter (CSR 62). It emits no NCP data. Malformed `rlast` is unchecked.
 - A successful write statistic means W was accepted, not that B was OKAY.
 - The top-level AXI interface carries six AWUSER bits while the NCP module
   declares seven.
@@ -217,12 +217,10 @@ range checks. It is deferred; large hints can occupy the front end long enough
 to fill the ingress queue. Ingress drops remain observable through the existing
 CSRs.
 
-Prefetch delivery is best-effort. Downstream reads do not reserve space in the
-256-entry NCP response FIFO, and responses arriving while it is full are
-discarded without a dedicated counter. A 512-line warm hint with NCP AW/W
-stalled reproduced 256 drops and 256 correct writes after release. Maximum
-hint-count support establishes translation and fragmentation, not lossless
-end-to-end delivery. See `WPPP-NCP-OVERFLOW-012` in `BUG.md`.
+The 256-entry response FIFO withdraws RREADY at occupancy 252, leaving
+space for three response pipeline stages and one slot of margin. Each engine
+counts one abort per rejected fragment remainder and one per matching AXI read
+error. CSR 62 sums the engine counters. CSR 63 counts accepted W beats.
 
 This is a single-address-space, fixed-offset emulator. It has no PASID, ATS
 requester, arbitrary page-mapping backend, or downstream completion drain.

@@ -2234,7 +2234,7 @@ end
 
 `ifdef BYPASS_ATE 
 
-axi_arbiter #(.ARB_BIT_POS(11)) axi_arbiter_merge0 
+cxl_axi_arbiter axi_arbiter_merge0
 (
   .axi4_mm_clk(ip2hdm_clk), 
   .axi4_mm_rst_n(ip2hdm_reset_n),
@@ -2249,7 +2249,7 @@ axi_arbiter #(.ARB_BIT_POS(11)) axi_arbiter_merge0
   .p1_axi_w_ch(hppb_merge_axi0_ports.aw_resp)
 );
 
-axi_arbiter #(.ARB_BIT_POS(11)) axi_arbiter_merge1 
+cxl_axi_arbiter axi_arbiter_merge1
 (
   .axi4_mm_clk(ip2hdm_clk), 
   .axi4_mm_rst_n(ip2hdm_reset_n),

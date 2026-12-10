@@ -33,8 +33,7 @@ There is one complete simulation gate:
 tools/run_spr5.sh simulation sim-validate
 ```
 
-It includes workflow-tool tests, standalone full tests and maintained XFAIL
-classification, legacy integration full/stress, active WPPP/HPPB contention
+It includes workflow-tool tests, standalone full tests and the range-head forward-progress regression, legacy integration full/stress, active WPPP/HPPB contention
 controls and repaired-case regressions, production ATC integration,
 and directed ATC tests. Suites execute sequentially to protect shared simulator
 libraries. `sim-smoke`, focused cases, or a partial list of passing suites are
@@ -52,11 +51,9 @@ A failing case gets one separately named verbose rerun. A rerun-only success
 is `FLAKY` and still fails acceptance; preserve the first failure. Passing
 transcripts may be gzip-compressed.
 
-A known-defect case requires its exact `WPPP_REPRODUCED:` marker to classify
-`XFAIL`. It never contributes to functional PASS counts. `XPASS` requires
-investigation and deliberate test promotion; a missing expected marker is
-`FAIL`. The separately documented NCP-overflow characterization is not a
-passing functional test and is not folded into the acceptance count.
+The historical `sim-repro` entry point now requires a functional PASS for
+range rejection and forward progress. The production ATC integration gate
+also checks lossless recovery after its write ports stall.
 
 The complete gate records source identity and a validation receipt. Input
 changes invalidate reuse of that receipt; an old transcript or summary cannot

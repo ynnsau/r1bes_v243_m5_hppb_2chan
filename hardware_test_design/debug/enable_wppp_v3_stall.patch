@@ -1,0 +1,14 @@
+--- a/hardware_test_design/cxltyp2_ed.qsf
++++ b/hardware_test_design/cxltyp2_ed.qsf
+@@ -83,4 +83,4 @@
+ set_global_assignment -name POWER_APPLY_THERMAL_MARGIN ADDITIONAL
+-set_global_assignment -name ENABLE_SIGNALTAP OFF
+-set_global_assignment -name USE_SIGNALTAP_FILE m5_impl.stp
++set_global_assignment -name ENABLE_SIGNALTAP ON
++set_global_assignment -name USE_SIGNALTAP_FILE wppp_v3_stall.stp
+ set_global_assignment -name OPTIMIZATION_MODE "SUPERIOR PERFORMANCE WITH MAXIMUM PLACEMENT EFFORT"
+@@ -278,3 +278,3 @@
+ set_global_assignment -name IP_FILE common/ip/fifo/fifo_36w_64d.ip
+-set_global_assignment -name SIGNALTAP_FILE m5_impl.stp
++set_global_assignment -name SIGNALTAP_FILE wppp_v3_stall.stp
+ set_global_assignment -name IP_FILE ip/bram/w4096_d64.ip

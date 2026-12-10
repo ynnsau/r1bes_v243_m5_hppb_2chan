@@ -39,8 +39,8 @@ translation cache in front of two `wppprefetch_rw_pipeline_v2` instances. A
 cold page miss is dropped, serviced for 440 cycles, and inserted; a later hint
 can hit and reach a ready WPPP engine eight cycles after lookup acceptance. Each engine
 issues cacheline reads with 10-bit rotating request IDs, restores the original address when responses return out of order,
-and sends payloads back as NCP requests. Delivery is best-effort: a full NCP
-response FIFO can drop prefetches (see `WPPP-NCP-OVERFLOW-012` in `BUG.md`).
+and sends payloads back as NCP requests. Each engine throttles read responses before its 256-entry NCP FIFO fills.
+The [SPR4 stall capture guide](docs/wppp_v3_stall_signaltap.md) describes the debug build and triggers.
 HPPB no longer participates in
 WPPP lookup or admission.
 See the [WPPP module contract](hardware_test_design/common/prefetch/README.md)

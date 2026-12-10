@@ -4,7 +4,7 @@
 
 HPPB reserves one of 256 FIFO slots each time its AXI read address is accepted. The slot stays reserved while the reply is in flight and while the returned line waits in the FIFO. An accepted write address moves the line to the W data register and frees the slot. A read and dequeue on the same edge leave the reservation count unchanged. A common AXI reset clears the reservations and cancels fabric transactions. HPPB drains any old data in its resetless FIFO before issuing reads for the next migration. [Migration RTL](../../hardware_test_design/common/hot_page_push/hot_page_push.sv)
 
-Each arbiter keeps the selected AR or AW owner through a stall. New requests use the existing port 0 priority. W follows the owner of the accepted AW until its single beat transfers. The R and B channels select their READY independently from the corresponding response ID. These changes add no pipeline stage. Continuous higher-priority requests can still delay a new lower-priority grant. [Mux RTL](../../hardware_test_design/common/axi_arbiter/axi_arbiter.sv)
+Each arbiter keeps the selected AR or AW owner through a stall. New requests use the existing port 0 priority. W follows the owner of the accepted AW until its single beat transfers. The R and B channels select their READY independently from the corresponding response ID. The final CXL merge buffers one selected address so its W owner can transfer even while external AWREADY is low. Continuous higher-priority requests can still delay a new lower-priority grant. [Mux RTL](../../hardware_test_design/common/axi_arbiter/axi_arbiter.sv)
 
 ## Historical observations on SPR5
 
@@ -46,6 +46,7 @@ All 19 cases require a functional PASS. The existing target `sim-axi-repro` runs
 | `RUN_MUX_RESPONSE_ROUTING`, `RUN_MUX_RESPONSE_R_STALL`, `RUN_MUX_RESPONSE_B_STALL` | Three leaves reuse the same local ID. Reversed-order replies must reach the selected leaf exactly once, including after it withholds READY. |
 | `RUN_MUX_REQUEST_NESTED` | Introduce all three contenders after HPPB has been presented. Release AR ahead of AW, then stall W for each owner. Verify payload and exclusive handshakes through both arbiters. |
 | `RUN_MUX_REQUEST_RESET` | Reset while AR/AW are stalled and again with W pending. A fresh owner must complete a read and a write after each reset. |
+| `RUN_MUX_CXL_WRITE_PAIR` | Contend at the final CXL merge with an AW-first HPPB client and a WPPP client. Check both handshake orders, full data and strobes, nested address tags, and reset after W. |
 | `RUN_MUX_RESPONSE_SPLIT` | R and B target different leaves concurrently. Rotate the blocked client, change unrelated READY signals, exercise local IDs zero through `3ff`, and transfer back-to-back replies. |
 
 The bench connects the production engines and two production arbiters directly on one CXL port. Its memory model generates 512-bit data from each accepted read address. The scoreboard checks source and destination addresses, IDs, data, byte enables, handshakes and completion counts. The HPPB FIFO is the generated project IP. Tests enter at physical hints and migration page pairs; simulation scope ends at the AXI port.

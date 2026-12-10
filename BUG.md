@@ -1,6 +1,6 @@
 # Known WPPP Bugs and Contract Risks
 
-Last updated 2026-12-06.
+Last updated 2026-12-09.
 
 This is the issue/status index. Stable behavior belongs in the prefetch module
 contract, test definitions belong in the relevant simulation README, and
@@ -11,7 +11,7 @@ completed outcomes belong in `CHANGE.md`.
 | Issue | State | Severity | Evidence |
 | --- | --- | --- | --- |
 | [`WPPP-AR-DEQUEUE-001`](#wppp-ar-dequeue-001-final-hint-can-dequeue-before-ar-handshake) | Fixed; expected-pass regression | High data/protocol | `RUN_AR_LAST_STALL`; `RUN_INT_DB_BACKPRESSURE` |
-| [`WPPP-RANGE-HOL-002`](#wppp-range-hol-002-out-of-range-head-blocks-the-hint-queue) | Open; deterministic XFAIL | High liveness | `RUN_RANGE_HEAD_BLOCK_REPRO` |
+| [`WPPP-RANGE-HOL-002`](#wppp-range-hol-002-out-of-range-head-blocks-the-hint-queue) | Fixed in RTL and simulation | High liveness | `RUN_RANGE_HEAD_BLOCK_REPRO` |
 | [`WPPP-AWUSER-WIDTH-003`](#wppp-awuser-width-003-ncp-awuser-is-truncated-at-the-interface) | Open integration cleanup | Low | Questa elaboration warning |
 | [`WPPP-HINT-HANDSHAKE-004`](#wppp-hint-handshake-004-hint-snoop-assumes-paired-aw-and-w) | Accepted project contract | Medium if violated | Integration host driver and README contract |
 | [`WPPP-FIFO-METADATA-005`](#wppp-fifo-metadata-005-active-rtl-retains-old-usedw-widths) | Open tooling cleanup | Low | `.ip` descriptor/RTL inspection |
@@ -21,7 +21,7 @@ completed outcomes belong in `CHANGE.md`.
 | [`WPPP-ATC-TIMER-009`](#wppp-atc-timer-009-timer-reuse-loses-new-miss) | Fixed; regression | High liveness | `RUN_ATC_TIMER_REUSE` |
 | [`WPPP-ATC-READY-010`](#wppp-atc-ready-010-registered-enqueue-loses-ready-transition) | Fixed; regression | High data | `RUN_ATC_READY_RACE` |
 | [`WPPP-ATC-FILL-011`](#wppp-atc-fill-011-in-flight-lookup-can-allocate-duplicate-fill) | Fixed; regression | Cache capacity/correctness | `RUN_ATC_FILL_PHASES` |
-| [`WPPP-NCP-OVERFLOW-012`](#wppp-ncp-overflow-012-full-response-fifo-drops-prefetches) | Open; reproduced | Prefetch delivery/measurement | Isolated 512-line NCP-stall characterization |
+| [`WPPP-NCP-OVERFLOW-012`](#wppp-ncp-overflow-012-full-response-fifo-drops-prefetches) | Fixed in RTL and simulation | Prefetch delivery/measurement | `RUN_INT_ATC_ENGINE_STALL` |
 | [`WPPP-ATC-RAM-013`](#wppp-atc-ram-013-replacement-pointers-expand-into-registers) | Inference corrected | FPGA area/timing | Isolated Quartus 25.3 synthesis comparison |
 | [HPPB migration FIFO credits](wppp_integration_sim/axi_contention/README.md) | Fixed, simulation verified | Migration completion and data | 256-slot boundary, concurrent migration and cacheline pushes, delayed replies and reset |
 | [Shared AXI address and response backpressure](wppp_integration_sim/axi_contention/README.md#current-behavior) | Fixed, simulation verified | Protocol | Contended AR/AW hold their owner. Stalled R/B reach the tagged client exactly once. |
@@ -62,24 +62,10 @@ WPPP_TEST_PASS: RUN_INT_DB_BACKPRESSURE
 
 ## WPPP-RANGE-HOL-002: Out-of-Range Head Blocks the Hint Queue
 
-Status: open; reproduced by the standalone expected-fail suite
-
-Severity: high; one bad multi-line hint can stop all later prefetch work
-
-The head hint is issued only when its address is inside the registered range.
-There is no invalid-head drop, rejection response, or skip path. For a
-multi-line out-of-range hint the cacheline counter remains zero and the entry
-never dequeues, so valid hints behind it cannot reach the head.
-
-The correct policy is a software/RTL contract choice: reject/drop with
-observability, retain until bounds change, or add a recovery command. The
-`WPPP-AR-DEQUEUE-001` fix intentionally preserves this behavior.
-
-Expected marker:
-
-```text
-WPPP_REPRODUCED: out-of-range head hint blocks following valid hint
-```
+Original v3 could retain an out-of-range hint forever. The engine now checks
+each complete 64-byte line, retires an invalid unissued suffix, and records
+one abort in CSR 62. A pending AR remains stable when the range changes.
+`RUN_RANGE_HEAD_BLOCK_REPRO` requires the later valid hint to complete.
 
 ## WPPP-AWUSER-WIDTH-003: NCP AWUSER Is Truncated at the Interface
 
@@ -120,11 +106,9 @@ Status: open tooling cleanup
 
 Severity: low for current function; occupancy is debug-only
 
-Both WPPP FIFO `.ip` files now specify depth 256 and an 8-bit `usedw` port.
-`wppp_hb_req` retains a 5-bit signal from the former 32-entry hint FIFO, and
-`wppp_ncp_pipe` retains a 7-bit signal from the former 128-entry response FIFO.
-Full/empty drive functional flow control, so truncation currently affects only
-debug visibility. Regenerated IP should be elaborated before adjusting widths.
+Both WPPP FIFOs have 256 entries and eight `usedw` bits. The active NCP
+pipeline now uses the full occupancy width. Only the hint FIFO debug probe is
+truncated to five bits. Its full/empty controls use the generated flags.
 
 ## WPPP-V2-SURFACE-006: Legacy Control and Filter Surface Is Inactive
 
@@ -132,9 +116,9 @@ Status: documented limitation
 
 Severity: low unless a consumer assumes the named ports are implemented
 
-The v2 wrapper bypasses `wppp_filter_check`, ties abort statistics to zero,
+The v2 wrapper bypasses `wppp_filter_check`
 and leaves several state/current-address/filter/next-address outputs unused or
-undriven. `addr_seen`, response status fields, and CSR AXI-user inputs do not
+undriven. `addr_seen`, `rlast`, `ruser`, and CSR AXI-user inputs do not
 control the active data path. Remove or implement these only in a separately
 reviewed interface cleanup.
 
@@ -220,32 +204,14 @@ plus a later hit for each VPN.
 
 ## WPPP-NCP-OVERFLOW-012: Full Response FIFO Drops Prefetches
 
-Status: preexisting downstream limitation, reproduced on 2026-10-15.
-
-The read-response path always accepts responses, but `wppp_ncp_pipe` enqueues
-only while its 256-entry response FIFO is not full. Read issue does not reserve
-response-buffer space. Responses that arrive while the FIFO is full are
-discarded without a dedicated drop counter. ATC or engine-hint FIFO drop
-counters do not account for these losses.
-
-An isolated Slurm simulation warmed eight ATC pages, submitted a 512-line hint
-in the production format, and held NCP AW/W readiness low until all read
-responses arrived. It observed 512 reads, 512 returned responses, 256 FIFO-full
-drops, and 256 correct CPU writes after readiness returned. The other 256
-destination lines were absent; no protocol or surviving-data errors occurred.
-The existing engine FIFO/LUT behavioral models were used, with generated ATC
-RAM/FIFO models. The generated NCP descriptor also specifies depth 256.
-
-Evidence, invocation, source snapshots, and hashes are preserved in
-`wppp_integration_sim/logs/atc_long_ncp_baseline_20261015/`. This characterization
-is separate from the 29 expected-pass functional cases; it is not a passing
-lossless-delivery test. The engine RTL is unchanged by this ATC work.
-
-Maximum-count support therefore describes decoding, translation, and
-fragmentation. Delivery is best-effort under downstream pressure. Lossless
-delivery requires response backpressure with pipeline headroom or read-admission
-credits that correctly survive LUT flush and canceled responses. That downstream
-flow-control change is outside the current fixed-offset ATC implementation.
+Original v3 always accepted R. A blocked write port could fill its response
+FIFO and discard subsequent returned lines. The older 512-line reproduction
+lost 256 lines. The active engine now lowers RREADY with four FIFO slots free
+and holds each queued line until both write channels transfer. The final CXL
+merge can present W while the sink is waiting to grant AW. The production ATC
+regression stalls both ports, then checks all 640 payloads after release.
+`RUN_READ_ERRORS` separately checks that a matching error return cannot
+become a successful push.
 
 ## WPPP-ATC-RAM-013: Replacement Pointers Expand into Registers
 

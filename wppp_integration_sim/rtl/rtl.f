@@ -1,5 +1,10 @@
 ../hardware_test_design/common/include/types.sv
-../wppp_sim/rtl/behavioral_ip.sv
+../hardware_test_design/common/ip/fifo/fifo_32w_73d/fifo_1941/synth/fifo_32w_73d_fifo_1941_cfugnya.v
+../hardware_test_design/common/ip/fifo/fifo_32w_73d/synth/fifo_32w_73d.v
+../hardware_test_design/common/ip/fifo/fifo_128w_588d/fifo_1941/synth/fifo_128w_588d_fifo_1941_cbvccni.v
+../hardware_test_design/common/ip/fifo/fifo_128w_588d/synth/fifo_128w_588d.v
+../hardware_test_design/ip/bram/w4096_d64/ram_2port_2060/synth/w4096_d64_ram_2port_2060_yuf6olq.v
+../hardware_test_design/ip/bram/w4096_d64/synth/w4096_d64.v
 ../hardware_test_design/ip/bram_wppp_atc/bram_b512_d16384/ram_2port_2060/sim/bram_b512_d16384_ram_2port_2060_ng4xdga.v
 ../hardware_test_design/ip/bram_wppp_atc/bram_b512_d16384/sim/bram_b512_d16384.v
 ../hardware_test_design/ip/fifo_wppp_atc/fifo_81b_32d/fifo_1941/sim/fifo_81b_32d_fifo_1941_xbievyq.v

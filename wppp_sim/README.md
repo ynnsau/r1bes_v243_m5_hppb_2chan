@@ -1,7 +1,6 @@
 # Standalone WPPP Simulation
 
-This suite isolates `wppprefetch_rw_pipeline_v2` and preserves the original
-expected-pass cases and known-defect reproducers. Hint snooping, fake CXL/MC
+This suite isolates `wppprefetch_rw_pipeline_v2` and covers engine handshakes, returned data, and queue progress. Hint snooping, fake CXL/MC
 routing, and CPU-side sink checks live in the separate
 [AXI integration suite](../wppp_integration_sim/README.md). That suite runs an
 explicit legacy direct-PA compatibility mode for historical cases and separate
@@ -57,16 +56,9 @@ pings; keep `WORKFLOW_NOTIFY=0` for local iteration.
 | `RUN_HINT_QUEUE` | Focused | Multiple queued hints expand in FIFO order without address/data loss. |
 | `RUN_LUT_FLUSH` | Focused | Flush invalidates outstanding ownership and prevents stale response writeback. |
 | `RUN_ID_WRAP` | Full | 1030 one-line requests cross the 10-bit ID wrap and verify safe reuse. |
-
-## Expected-Fail Reproducers
-
-| Test | Issue | Required classification |
-| --- | --- | --- |
-| `RUN_RANGE_HEAD_BLOCK_REPRO` | `WPPP-RANGE-HOL-002` | `XFAIL` with the exact range-head marker. |
-
-Expected-fail tests are never included in smoke/focused/full pass counts. An
-`XPASS` means behavior changed and must be reviewed before the issue is closed
-or the test is promoted.
+| `RUN_READ_ERRORS` | Full | Exercises all four RRESP codes, checks the two successful pushes, both aborted lines and ID release. |
+| `RUN_NCP_RESET` | Full | Resets between AW and W in both orders with multiple queued lines. Only fresh writes may complete. |
+| `RUN_RANGE_HEAD_BLOCK_REPRO` | sim-repro | Drops an invalid fragment or suffix, preserves an already offered AR across a window change, then issues the next valid hint. |
 
 ## Behavioral IP Boundary
 

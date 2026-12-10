@@ -5,15 +5,17 @@ import wppprefetch_pkg::*;
     input logic axi4_mm_rst_n,
 
     // read response channel
-    input logic [11:0]          rid,    // no use
+    input logic [11:0]          rid,
     input logic [511:0]         rdata,  
-    input logic [1:0]           rresp,  // no use: 2'b00: OKAY, 2'b01: EXOKAY, 2'b10: SLVERR
+    input logic [1:0]           rresp,  // Bit 1 marks SLVERR or DECERR.
     input logic                 rlast,  // no use
     input logic                 ruser,  // no use
     input logic                 rvalid,
     output logic                rready,
 
     // other signals
+    input  logic response_ready,
+    output logic read_error,
     output logic read_lut,
     output logic [9:0] curr_rid,
     input logic  lut_valid,
@@ -31,14 +33,16 @@ logic stage_out_valid;
 wppprefetch_rw_pipe_t stage_1, stage_2; // stage 1: intermediate stage, stage 2: output stage
 
 always_comb begin
-    rready = 1'b1;
+    rready = response_ready;
     curr_rid = '0;
     read_lut = 1'b0;
+    read_error = 1'b0;
     stage_out_valid = 1'b0; // this is read combinationally
     if (rvalid & rready) begin
         read_lut = 1'b1; // insert this for 1 cycle for LUT to update
         curr_rid = rid[9:0]; // insert this for 1 cycle for BRAM to read
-        stage_out_valid = lut_valid; // depending on the valid array
+        read_error = lut_valid && rresp[1];
+        stage_out_valid = lut_valid && !rresp[1];
     end
 end
 

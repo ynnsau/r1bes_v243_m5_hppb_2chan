@@ -137,3 +137,71 @@ module axi_arbiter
     end
 
 endmodule
+
+// The internal arbiters select the W owner on an accepted AW. At the CXL
+// boundary, accept that address locally so even an AW-first client can
+// offer W while the endpoint is waiting to see WVALID before raising AWREADY.
+module cxl_axi_arbiter (
+    input logic axi4_mm_clk,
+    input logic axi4_mm_rst_n,
+    axi_ports.ar_req axi_r_ch,
+    axi_ports.aw_req axi_w_ch,
+    axi_ports.ar_resp p0_axi_r_ch,
+    axi_ports.aw_resp p0_axi_w_ch,
+    axi_ports.ar_resp p1_axi_r_ch,
+    axi_ports.aw_resp p1_axi_w_ch
+);
+    axi_ports merged();
+    axi_arbiter #(.ARB_BIT_POS(11)) merge (
+        .axi4_mm_clk, .axi4_mm_rst_n, .axi_r_ch, .axi_w_ch(merged.aw_req),
+        .p0_axi_r_ch, .p0_axi_w_ch, .p1_axi_r_ch, .p1_axi_w_ch
+    );
+
+    logic aw_pending, w_pending;
+    logic [11:0] held_id;
+    logic [63:0] held_address;
+    logic [5:0] held_user;
+    assign merged.awready = axi4_mm_rst_n && !aw_pending && !w_pending;
+
+    always_ff @(posedge axi4_mm_clk) begin
+        if (!axi4_mm_rst_n) begin
+            aw_pending <= 1'b0;
+            w_pending <= 1'b0;
+        end else if (merged.awvalid && merged.awready) begin
+            held_id <= merged.awid;
+            held_address <= merged.awaddr;
+            held_user <= merged.awuser;
+            aw_pending <= 1'b1;
+            w_pending <= 1'b1;
+        end else begin
+            if (axi_w_ch.awvalid && axi_w_ch.awready) aw_pending <= 1'b0;
+            if (axi_w_ch.wvalid && axi_w_ch.wready) w_pending <= 1'b0;
+        end
+    end
+
+    assign axi_w_ch.awvalid = axi4_mm_rst_n && aw_pending;
+    assign axi_w_ch.awid = held_id;
+    assign axi_w_ch.awaddr = held_address;
+    assign axi_w_ch.awuser = held_user;
+    // These attributes are constants at the output of the inner arbiter.
+    assign axi_w_ch.awlen = merged.awlen;
+    assign axi_w_ch.awsize = merged.awsize;
+    assign axi_w_ch.awburst = merged.awburst;
+    assign axi_w_ch.awprot = merged.awprot;
+    assign axi_w_ch.awqos = merged.awqos;
+    assign axi_w_ch.awcache = merged.awcache;
+    assign axi_w_ch.awlock = merged.awlock;
+    assign axi_w_ch.awregion = merged.awregion;
+    assign axi_w_ch.awatop = merged.awatop;
+    assign axi_w_ch.wvalid = axi4_mm_rst_n && w_pending && merged.wvalid;
+    assign merged.wready = axi4_mm_rst_n && w_pending && axi_w_ch.wready;
+    assign axi_w_ch.wdata = merged.wdata;
+    assign axi_w_ch.wstrb = merged.wstrb;
+    assign axi_w_ch.wlast = merged.wlast;
+    assign axi_w_ch.wuser = merged.wuser;
+    assign merged.bvalid = axi_w_ch.bvalid;
+    assign merged.bid = axi_w_ch.bid;
+    assign merged.bresp = axi_w_ch.bresp;
+    assign merged.buser = axi_w_ch.buser;
+    assign axi_w_ch.bready = merged.bready;
+endmodule

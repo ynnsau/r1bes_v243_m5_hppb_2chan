@@ -35,6 +35,7 @@ import wppprefetch_pkg::*;
     // output logic get_next_addr,
     input logic lut_in_use,
     input logic abort_op,
+    output logic range_drop,
     output logic write_lut, // writing the LUT entry
 
     output logic [63:0] hint_fifo_drop_count,
@@ -58,7 +59,7 @@ logic [72:0] fifo_in_up, fifo_out_up;
 logic enq_ok;
 logic queue_full, queue_empty, dequeue_valid;
 logic active_valid;
-logic [63:0] active_num_cl, cl_counter;
+logic [15:0] lines_remaining;
 logic [63:0] active_base_addr;
 logic [63:0] addr_low_limit, addr_up_limit;
 logic active_addr_in_range;
@@ -86,10 +87,14 @@ fifo_32w_73d hint_fifo(
 // no longer the live source of an AXI request and can be popped immediately.
 assign dequeue_valid = axi4_mm_rst_n & ~active_valid & ~queue_empty;
 
-assign active_addr_in_range =
-    (active_base_addr >= addr_low_limit) &&
-    (active_base_addr < addr_up_limit);
-assign launch_valid = active_valid & enable_prefetch_i & active_addr_in_range &
+// Register the current line so the range-to-ARVALID path starts at a register.
+assign active_addr_in_range = (active_base_addr[5:0] == 0) &&
+    (active_base_addr >= addr_low_limit) && ((active_base_addr | 64'd63) < addr_up_limit);
+// Honor a previously presented AR even if software changes the window.
+// Drop only the unissued remainder, once issue resumes.
+assign range_drop = active_valid && enable_prefetch_i && !ar_pending &&
+                    (!active_addr_in_range || lines_remaining == 0);
+assign launch_valid = active_valid & enable_prefetch_i & active_addr_in_range & (lines_remaining != 0) &
                       ~abort_op & ~lut_in_use;
 
 // The fall-through path retains one-request-per-cycle throughput. If READY is
@@ -97,8 +102,7 @@ assign launch_valid = active_valid & enable_prefetch_i & active_addr_in_range &
 // VALID asserted even if enable/abort/range/LUT controls subsequently change.
 assign arvalid = ar_pending | launch_valid;
 assign arid = ar_pending ? held_arid : {2'b0, curr_arid};
-assign araddr = ar_pending ? held_araddr :
-                active_base_addr + (cl_counter << 6);
+assign araddr = ar_pending ? held_araddr : active_base_addr;
 assign aruser = 6'b110000; // used to be Host Bias, now it is Device Bias
 assign ar_fire = arvalid & arready;
 assign write_lut = ar_fire;
@@ -125,9 +129,8 @@ always_ff @(posedge axi4_mm_clk) begin
     if (!axi4_mm_rst_n) begin
         curr_arid <= '0; /* arid id, up counter */
         active_valid <= 1'b0;
-        active_num_cl <= '0;
+        lines_remaining <= '0;
         active_base_addr <= '0;
-        cl_counter <= '0;
         ar_pending <= 1'b0;
         held_arid <= '0;
         held_araddr <= '0;
@@ -152,28 +155,29 @@ always_ff @(posedge axi4_mm_clk) begin
 
         if (dequeue_valid) begin
             active_valid <= 1'b1;
-            active_num_cl <= {48'b0, fifo_out_up[67:52]};
+            lines_remaining <= fifo_out_up[67:52];
             active_base_addr <= {12'b0, fifo_out_up[51:0]};
-            cl_counter <= '0;
         end
 
         if (~ar_pending & launch_valid & ~arready) begin
             ar_pending <= 1'b1;
             held_arid <= {2'b0, curr_arid};
-            held_araddr <= active_base_addr + (cl_counter << 6);
+            held_araddr <= active_base_addr;
         end
         else if (ar_pending & arready) begin
             ar_pending <= 1'b0;
         end
 
-        if (ar_fire) begin
+        if (range_drop) begin
+            active_valid <= 1'b0;
+        end else if (ar_fire) begin
             curr_arid <= curr_arid + 10'd1;
-            if (cl_counter + 64'd1 == active_num_cl) begin
+            lines_remaining <= lines_remaining - 1'b1;
+            if (lines_remaining == 1) begin
                 active_valid <= 1'b0;
-                cl_counter <= '0;
             end
             else begin
-                cl_counter <= cl_counter + 64'd1;
+                active_base_addr <= active_base_addr + 64'd64;
             end
         end
     end

@@ -11,7 +11,6 @@ JOBS ?= 4
 WORKFLOW_NOTIFY ?= 1
 WORKFLOW_NOTIFY_CMD ?= ../tools/send_workflow_ping.py
 REGRESSION_RUNNER ?= python3 tools/run_regression.py
-REPRO_RUNNER ?= python3 tools/run_repro.py
 RUN_STAMP ?= $(shell date -u +%Y%m%dT%H%M%SZ)
 RUN_STAMP := $(RUN_STAMP)
 SMOKE_LOG_DIR ?= logs/smoke_$(RUN_STAMP)
@@ -36,10 +35,7 @@ FOCUSED_TESTS := \
 
 FULL_TESTS := \
 	$(FOCUSED_TESTS) \
-	RUN_ID_WRAP
-
-REPRO_SPECS := \
-	'RUN_RANGE_HEAD_BLOCK_REPRO::WPPP_REPRODUCED: out-of-range head hint blocks following valid hint'
+	RUN_ID_WRAP RUN_READ_ERRORS RUN_NCP_RESET
 
 SIM_COMPILE_DO = $(if $(filter 1,$(SIM_COMPILE)),source $(SIM_DIR)/compile.tcl;,)
 
@@ -97,18 +93,15 @@ sim-full: compile
 		$(FULL_TESTS)
 
 sim-repro: compile
-	@$(REPRO_RUNNER) \
-		--jobs $(JOBS) \
-		--log-dir $(REPRO_LOG_DIR) \
-		--notify $(WORKFLOW_NOTIFY) \
-		--notify-tool $(WORKFLOW_NOTIFY_CMD) \
-		$(REPRO_SPECS)
+	@$(REGRESSION_RUNNER) --suite-name wppp-range-regression --profile focused \
+		--jobs $(JOBS) --log-dir $(REPRO_LOG_DIR) --notify $(WORKFLOW_NOTIFY) \
+		--notify-tool $(WORKFLOW_NOTIFY_CMD) RUN_RANGE_HEAD_BLOCK_REPRO
 
 list-sim-tiers:
 	@echo "sim-smoke   : basic read/copy and out-of-order response mapping"
 	@echo "sim-focused : smoke plus AXI backpressure, hint ordering, and LUT flush"
-	@echo "sim-full    : focused plus the 10-bit request-ID wrap stress"
-	@echo "sim-repro   : separately classify the known range-head expected failure"
+	@echo "sim-full    : focused plus ID wrap, R errors and partial-write reset"
+	@echo "sim-repro   : require correct range rejection and forward progress"
 
 test-tools:
 	python3 -m unittest discover -s tools/tests -p 'test_*.py'

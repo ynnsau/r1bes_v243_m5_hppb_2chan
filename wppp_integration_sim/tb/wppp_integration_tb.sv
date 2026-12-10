@@ -9,7 +9,7 @@ module wppp_integration_tb #(
     localparam logic [63:0] ATC_OFFSET = 64'h0000_0001_0000_0000;
     localparam logic [33:0] WPPP_SPAN = 34'h0100_0000;
     localparam int TIMEOUT_CYCLES = 50000;
-    localparam int MAX_DB_REQUESTS = 64;
+    localparam int MAX_DB_REQUESTS = 320;
 
     logic clk;
     logic rst_n;
@@ -644,6 +644,50 @@ module wppp_integration_tb #(
         check_global_contract(0, 4, 0, 4);
     endtask
 
+    // The endpoint accepts W first and stalls all AW. Both engines must
+    // throttle R before the 256-entry response FIFOs overflow.
+    task automatic run_atc_engine_stall();
+        localparam int LINES = 320;
+        logic [63:0] addr[2];
+        logic [511:0] hints;
+        int cycles;
+        addr[0] = MEM_BASE + 64'h20000;
+        addr[1] = MEM_BASE + 64'h40000;
+        hints = '0;
+        for (int slot=0; slot<2; slot++) begin
+            hints[64*slot+:64] = packed_atc_hint(addr[slot]+ATC_OFFSET, LINES);
+            for (int k=0; k<LINES; k++)
+                host_write(addr[slot]+64*k, line_pattern(addr[slot]+64*k,16'(k+1)), 12'(k));
+        end
+        host_write(HINT_PAGE, hints, 12'h610);
+        wait_for_translation_stat(4, 10, 2500);
+        fake_cxlip_inst.cpu_sink_0.data_first = 1;
+        fake_cxlip_inst.cpu_sink_1.data_first = 1;
+        fake_cxlip_inst.cpu_sink_0.hold_addresses = 1;
+        fake_cxlip_inst.cpu_sink_1.hold_addresses = 1;
+        host_write(HINT_PAGE, hints, 12'h611);
+        cycles = 0;
+        while (!(wppp0_cxl_ports.rvalid && !wppp0_cxl_ports.rready &&
+                 wppp1_cxl_ports.rvalid && !wppp1_cxl_ports.rready) && cycles<5000) begin
+            @(negedge clk);
+            cycles++;
+        end
+        if (cycles==5000 || !fake_cxlip_inst.cpu_sink_0.w_pending || !fake_cxlip_inst.cpu_sink_1.w_pending)
+            record_error("both sinks must receive W before AW and both R streams must back up");
+        repeat (30) @(negedge clk);
+        if (cpu_write_count_0+cpu_write_count_1!=0)
+            record_error("sink completed before accepting an address");
+        fake_cxlip_inst.cpu_sink_0.hold_addresses = 0;
+        fake_cxlip_inst.cpu_sink_1.hold_addresses = 0;
+        wait_for_cpu_writes(2*LINES, 12000);
+        for (int slot=0; slot<2; slot++)
+            for (int k=0; k<LINES; k++)
+                check_cpu_line(1-slot, addr[slot]+64*k, line_pattern(addr[slot]+64*k,16'(k+1)));
+        check_global_contract(LINES, LINES, LINES, LINES);
+        if (translation_stats[0]!=10 || translation_stats[1]!=10)
+            record_error("incorrect cold/warm page counts");
+    endtask
+
     task automatic run_hint_batch();
         logic [63:0] addr [8];
         logic [511:0] expected [8][2];
@@ -1076,7 +1120,10 @@ module wppp_integration_tb #(
             repeat (8) @(posedge clk);
         end
 
-        if ($test$plusargs("RUN_INT_ATC_COLD_HIT")) begin
+        if ($test$plusargs("RUN_INT_ATC_ENGINE_STALL")) begin
+            active_test = "RUN_INT_ATC_ENGINE_STALL";
+            run_atc_engine_stall();
+        end else if ($test$plusargs("RUN_INT_ATC_COLD_HIT")) begin
             active_test = "RUN_INT_ATC_COLD_HIT";
             run_atc_cold_then_hit();
         end else if ($test$plusargs("RUN_INT_HOST_RW")) begin

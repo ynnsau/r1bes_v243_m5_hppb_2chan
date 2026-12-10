@@ -4,6 +4,18 @@ Reverse-chronological outcomes for WPPP source, verification, and workflow
 changes. Open issue state belongs in `BUG.md`; detailed test contracts belong
 in the relevant simulation README.
 
+## 2026-12-09
+
+The v3 engine now retires out-of-range remainders, counts matched read errors,
+and backpressures R before its response FIFO fills. The NCP writer and final
+CXL merge allow either external AW/W handshake order. Regression cases cover
+a window change under AR stall, all RRESP codes, partial-write reset, WPPP/HPPB
+contention, and 640 distinct cachelines behind two blocked write ports.
+
+The [SPR4 capture guide](docs/wppp_v3_stall_signaltap.md) accompanies an
+opt-in 278-bit SignalTap configuration compatible with the original v3 and
+repaired engine hierarchy.
+
 ## 2026-12-07
 
 ### P0 N+8 HPPB and ATC timing experiment

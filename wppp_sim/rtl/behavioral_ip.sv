@@ -60,7 +60,7 @@ module fifo_128w_588d (
     input  logic         rdreq,
     input  logic         clock,
     output logic [587:0] q,
-    output logic [6:0]   usedw,
+    output logic [7:0]   usedw,
     output logic         full,
     output logic         empty
 );
@@ -73,8 +73,7 @@ module fifo_128w_588d (
     assign empty = (count == 0);
     assign full = (count == DEPTH);
     assign q = empty ? '0 : storage[read_pointer];
-    // As above, preserve the width of the existing RTL debug port.
-    assign usedw = count[6:0];
+    assign usedw = count[7:0];
 
     initial begin
         read_pointer = '0;
