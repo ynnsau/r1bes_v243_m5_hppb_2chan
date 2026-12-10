@@ -1,8 +1,10 @@
 """Run the WPPP read-ID experiments in a private Questa library with per-case results."""
 import argparse
 import csv
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 import os
+import shutil
 from pathlib import Path
 import subprocess
 from zoneinfo import ZoneInfo
@@ -125,13 +127,94 @@ def summarize(log, output, selected):
     return failed
 
 
+def batch_weight(row):
+    # Give each uninterrupted stream its own worker and spread the seeded soaks
+    # and million-pair sweeps across the remaining workers.
+    name, top, *_ = row
+    if name.startswith("stream_24m"):
+        return 10000
+    if name.startswith("soak_"):
+        return 160
+    if top == "read_id_table_tb":
+        return 70
+    if top == "read_id_fabric_tb":
+        return 6
+    return 1
+
+
+def partition(rows, workers):
+    batches = [[] for _ in range(min(workers, len(rows)))]
+    loads = [0] * len(batches)
+    for row in sorted(rows, key=batch_weight, reverse=True):
+        slot = min(range(len(loads)), key=loads.__getitem__)
+        batches[slot].append(row)
+        loads[slot] += batch_weight(row)
+    return batches
+
+
+def run_batch(directory, rows):
+    stamp = lambda: datetime.now(ZoneInfo("America/Chicago")).isoformat(timespec="seconds")
+    started = stamp()
+    with (directory / "cases.tcllist").open("w") as file:
+        for row in rows:
+            print(*(tcl_token(value) for value in row), file=file)
+    log = directory / "questa.log"
+    with log.open("w") as output:
+        result = subprocess.run([str(REPO / "tools/questa.sh"), "-c", "-do", str(HERE / "run.tcl")],
+                                cwd=directory, env=dict(os.environ, WPPP_EDGE_TB=str(HERE)),
+                                stdout=output, stderr=subprocess.STDOUT, check=False)
+    failed = summarize(log, directory / "summary.tsv", rows)
+    return directory, started, stamp(), result.returncode, failed
+
+
+def run_parallel(out, rows, workers):
+    batches = partition(rows, workers)
+    worker_root = out / "workers"
+    worker_root.mkdir()
+    directories = [worker_root / f"{i+1:02}" for i in range(len(batches))]
+    for directory in directories:
+        directory.mkdir()
+    print(f"Running {len(rows)} cases in {len(batches)} private Questa libraries: {out}", flush=True)
+    with ThreadPoolExecutor(max_workers=len(batches)) as pool:
+        reports = list(pool.map(run_batch, directories, batches))
+
+    # Preserve whole transcripts, so parallel messages cannot interleave two cases.
+    failed = set()
+    outcomes = {}
+    with (out / "questa.log").open("wb") as merged, (out / "workers.tsv").open("w", newline="") as file:
+        writer = csv.writer(file, delimiter="\t", lineterminator="\n")
+        writer.writerow(("worker", "started", "completed", "exitcode", "cases"))
+        for (directory, started, finished, code, errors), batch in zip(reports, batches, strict=True):
+            writer.writerow((directory.name, started, finished, code, len(batch)))
+            merged.write(f"WORKER {directory.name}\n".encode())
+            with (directory / "questa.log").open("rb") as log:
+                shutil.copyfileobj(log, merged)
+            merged.write(b"\n")
+            with (directory / "summary.tsv").open() as summary:
+                for row in csv.DictReader(summary, delimiter="\t"):
+                    outcomes[row["case"]] = row
+            failed.update(errors)
+            if code:
+                failed.add("worker-" + directory.name)
+    with (out / "summary.tsv").open("w", newline="") as summary:
+        writer = csv.DictWriter(summary, fieldnames=("case", "status", "evidence"),
+                                delimiter="\t", lineterminator="\n")
+        writer.writeheader()
+        for name, *_ in rows:
+            writer.writerow(outcomes[name])
+    return failed
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--group", choices=GROUPS, default="all")
     stamp = datetime.now(ZoneInfo("America/Chicago")).strftime("%Y%m%dT%H%M%S%z")
     parser.add_argument("--out", type=Path, default=HERE / "logs" / f"{stamp}-{os.getpid()}")
+    parser.add_argument("--jobs", type=int, default=1, help="Parallel Questa workers with private libraries")
     parser.add_argument("--only", nargs="+", help="Run these named cases from the selected group")
     args = parser.parse_args()
+    if args.jobs < 1:
+        parser.error("--jobs must be positive")
     selected = cases(args.group)
     if args.only:
         missing = set(args.only) - {row[0] for row in selected}
@@ -142,18 +225,15 @@ def main():
         parser.error("No cases selected")
     out = args.out.resolve()
     out.mkdir(parents=True, exist_ok=False)
-    with (out / "cases.tcllist").open("w") as file:
-        for row in selected:
-            print(*(tcl_token(value) for value in row), file=file)
-    log = out / "questa.log"
-    with log.open("w") as output:
-        result = subprocess.run([str(REPO / "tools/questa.sh"), "-c", "-do", str(HERE / "run.tcl")],
-                                cwd=out, env=dict(os.environ, WPPP_EDGE_TB=str(HERE)),
-                                stdout=output, stderr=subprocess.STDOUT, check=False)
-    failed = summarize(log, out / "summary.tsv", selected)
+    if args.jobs == 1 or len(selected) == 1:
+        _, _, _, code, failed = run_batch(out, selected)
+        if code:
+            failed.add("simulator")
+    else:
+        failed = run_parallel(out, selected, args.jobs)
     passed = sum(row[0] not in failed for row in selected)
     print(f"{passed}/{len(selected)} cases passed: {out}", flush=True)
-    if result.returncode or failed:
+    if failed:
         raise SystemExit(1)
 
 

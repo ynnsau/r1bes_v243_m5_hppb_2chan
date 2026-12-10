@@ -29,7 +29,7 @@ sim-atc-directed:
 READ_ID_GROUP ?= all
 .PHONY: sim-read-id
 sim-read-id:
-	python3 wppp_integration_sim/read_id/run_cases.py --group $(READ_ID_GROUP)
+	python3 wppp_integration_sim/read_id/run_cases.py --group $(READ_ID_GROUP) --jobs $(JOBS)
 
 .PHONY: sim-axi-contention sim-axi-controls sim-axi-repro
 sim-axi-contention sim-axi-controls sim-axi-repro:

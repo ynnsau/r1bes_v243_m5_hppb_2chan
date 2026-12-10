@@ -25,6 +25,9 @@ def main():
                      else "tools/run_validation.py")
     environment = remap_tools / "local/remap_env.sh"
     mask = set(range(16))
+    # Eight workers leave headroom for parallel elaboration and the host. Explicit
+    # suite arguments later in the list can request a different parallelism.
+    defaults = ["--jobs", "8"]
     with flow.ResourceLock("sim") as lock:
         # Managed WPPP and Remap fits acquire the same host lock. Also check for
         # older workers in the named cgroups which predate that shared lock.
@@ -40,7 +43,7 @@ def main():
         print("P0 simulation slot acquired, CPUs 0-15", flush=True)
         command = [str(environment), "/bin/bash", "-c",
                    'export WPPP_QUESTA_BIN="$QUESTA_HOME/bin/vsim"; exec "$@"',
-                   "wppp-p0-sim", sys.executable, str(runner), *args.arguments]
+                   "wppp-p0-sim", sys.executable, str(runner), *defaults, *args.arguments]
         return subprocess.run(command, cwd=repo, pass_fds=lock.fds, check=False).returncode
 
 

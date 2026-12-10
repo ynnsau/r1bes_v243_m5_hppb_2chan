@@ -12,9 +12,11 @@ python3 tools/run_p0_sim.py read-id --group board-stream
 python3 tools/run_p0_sim.py read-id --group cause --only wrong_index_874 pair_stale_late_874
 ```
 
+P0 runs eight Questa workers in parallel by default. Each worker has its own library and transcript. The run root contains the combined summary and `workers.tsv` with worker start and finish times in Chicago. Set `--jobs` to tune parallelism.
+
 The P0 wrapper uses the machine's configured Questa Starter Edition, the host lock shared with Remap and WPPP compilers, and verified CPU affinity 0–15. The commands work over SSH without sudo. `--out` accepts a new output directory for the case list, transcript and summary. The bounded group runs 154 cases. `--group all` includes both uninterrupted volume tests, for a total of 156 cases.
 
-SPR5 also supports the suite when requested. From the same checkout use `srun -A def -p def -w janux-spr5.csl.illinois.edu -c 2 --mem=6G --time=01:30:00 bash -lc 'module load quartus/26.1 && make sim-read-id'`. The Make target accepts `READ_ID_GROUP` for a focused run.
+SPR5 also supports the suite when requested. From the same checkout use `srun -A def -p def -w janux-spr5.csl.illinois.edu -c 2 --mem=6G --time=01:30:00 bash -lc 'module load quartus/26.1 && make sim-read-id JOBS=2'`. The Make target accepts `READ_ID_GROUP` for a focused run.
 
 | Group | Cases | Coverage |
 | --- | ---: | --- |
