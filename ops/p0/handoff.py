@@ -61,6 +61,7 @@ def main():
             cmd.add_argument("--slot", choices=("v2","v3"), required=True)
             cmd.add_argument("--mode", choices=("quick","full"), default="full")
             cmd.add_argument("--quiet", action="store_true", help="suppress status pings")
+            cmd.add_argument("--seed", type=int, help="Quartus initial placement seed for a full fit")
         elif action == "collect":
             cmd.add_argument("--dest", type=Path, required=True, help="parent directory for the run")
     args = parser.parse_args()
@@ -75,7 +76,10 @@ def main():
         sys.path.insert(0, str(repo / "tools"))
         stage(args.run_id, repo, args.receipt or repo / "logs/validation/latest.json")
     elif args.action == "submit":
-        remote("submit", args.run_id, args.slot, args.mode, *(["--quiet"] if args.quiet else []))
+        options = ["--quiet"] if args.quiet else []
+        if args.seed is not None:
+            options.extend(["--seed", str(args.seed)])
+        remote("submit", args.run_id, args.slot, args.mode, *options)
     elif args.action == "collect":
         dest = args.dest / args.run_id
         dest.mkdir(parents=True, exist_ok=True)

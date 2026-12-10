@@ -15,6 +15,8 @@ run_id="$(TZ=America/Chicago date +%Y%m%dT%H%M%S%z)_wppp_$(git rev-parse --short
 
 Choose `v2` for logical CPUs `0-7,16-23` or `v3` for `8-15,24-31`. WPPP and Remap use the same host and slot locks. A simulation reserves both compile slots. If submission reports a busy slot before creating a dispatch record, retry the staged run when the slot becomes available or choose the other free slot. Each successful dispatch reserves its run ID for that attempt.
 
+Use `--seed 1` and `--seed 2` on two submissions of the same SHA to try two initial placements. The design must consume `WPPP_FITTER_SEED` in its Quartus assignments. Each worker reads the project setting back before starting the fit and records it in `fitter-seed.json`. Omitting `--seed` uses the project settings as supplied.
+
 The default mode starts a full Quartus fit, requires reported `coreclkout_hip` setup WNS above -0.800 ns (inclusive minimum -0.799 ns at 0.001 ns report precision), and sends start and terminal status pings through the configured P0 notifier. For elaboration only, append `--mode quick`. Append `--quiet` to suppress pings for that run. Each attempt gets its own source checkout and Quartus database.
 
 ## Inspect or collect a run
@@ -44,7 +46,7 @@ After a disconnect, inspect `status` using the same ID. A completed systemd unit
 
 The SPR5 controller uses the pinned P0 SSH host key through the local Tailscale SOCKS proxy on port 1055. The bare cache at `/home/yans3/Documents/wppp_p0/source.git` fetches the published SHA from the WPPP Git origin. Staging transfers the validated build files and generated IP companions, checks the commit and receipt again on P0 and runs `make quartus-ip-check`.
 
-P0 needs its existing Remap slot configuration, user systemd manager with lingering enabled, and `/home/yans3/Documents/remap_dev/tools/local/remap_env.sh` for Quartus, licensing and the notification environment. The WPPP worker adds `csl.illinois.edu` to its resolver search list so FlexNet can resolve the short server name `janux-a0`. It verifies a `quartus_pro` checkout before sending the start ping. The deployed unprivileged worker is `/home/yans3/Documents/wppp_p0/control/worker.py`.
+P0 needs its existing Remap slot configuration, user systemd manager with lingering enabled, and `/home/yans3/Documents/remap_dev/tools/local/remap_env.sh` for Quartus, licensing and the notification environment. The WPPP worker adds `csl.illinois.edu` to its resolver search list so FlexNet can resolve the short server name `janux-a0`. It verifies a `quartus_pro` checkout before sending the start ping. The deployed unprivileged worker is `/home/yans3/Documents/wppp_p0/control/worker.py`. Install `read_fitter_seed.tcl` alongside it for seeded fits.
 
 On P0 only, the root-owned `/usr/local/sbin/wppp-p0-enter` and `/etc/sudoers.d/wppp-p0` install the narrow sudo rule. Their versioned sources are [enter-slot](enter-slot) and [wppp-p0.sudoers](wppp-p0.sudoers). The helper moves its own process into the named compile cgroup and drops to `yans3` before loading the project environment or running Quartus. Routine handoffs work noninteractively. To inspect the installation from a P0 shell, run
 

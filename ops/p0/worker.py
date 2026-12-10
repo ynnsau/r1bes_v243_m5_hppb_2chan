@@ -78,13 +78,15 @@ def ready(slot):
         flow.check_cgroups(slot)
 
 
-def submit(directory, slot, mode, notify):
+def submit(directory, slot, mode, notify, seed=None):
+    if seed is not None and (mode != "full" or seed < 1):
+        raise ValueError("a placement seed must be positive and requires a full fit")
     if not (directory / "sources.submitted.json").is_file():
         raise ValueError("stage and verify the simulation receipt before submitting")
     ready(slot)
     unit = "wppp-" + directory.name + ".service"
     with (directory / "dispatch.json").open("x") as receipt:
-        json.dump(dict(unit=unit, slot=slot, mode=mode, notify=notify, submitted=now()), receipt)
+        json.dump(dict(unit=unit, slot=slot, mode=mode, notify=notify, seed=seed, submitted=now()), receipt)
     # If the transport dies, the durable dispatch record and unit identify this attempt.
     try:
         run("systemd-run", "--user", "--unit", unit,
@@ -140,6 +142,22 @@ def check_license(directory):
         raise RuntimeError(f"Quartus Pro license unavailable at {endpoint}: {detail}")
 
 
+def check_fitter_seed(directory, seed):
+    os.environ["WPPP_FITTER_SEED"] = str(seed)
+    script = Path(__file__).with_name("read_fitter_seed.tcl")
+    log = directory / "fitter-seed.log"
+    with log.open("w") as output:
+        result = subprocess.run(["quartus_sh", "-t", script], cwd=directory / "source/hardware_test_design",
+                                stdout=output, stderr=subprocess.STDOUT, timeout=90)
+    match = re.search(r"^WPPP_FITTER_SEED=(\d+)$", log.read_text(), re.MULTILINE)
+    effective = int(match[1]) if match else None
+    ok = result.returncode == 0 and effective == seed
+    save(directory / "fitter-seed.json", requested=seed, effective=effective,
+         status="pass" if ok else "fail", checked=now())
+    if not ok:
+        raise RuntimeError(f"Quartus read placement seed {effective}, expected {seed}. See {log}")
+
+
 def work(directory, slot):
     flow = flow_module()
     dispatch = read(directory / "dispatch.json")
@@ -160,6 +178,9 @@ def work(directory, slot):
                            affinity=sorted(os.sched_getaffinity(0)), pid=os.getpid()), out, indent=2)
         verify(directory)
         check_license(directory)
+        seed = dispatch.get("seed")
+        if seed is not None:
+            check_fitter_seed(directory, seed)
         repo = directory / "source"
         from spr5_compile_result import execute, finish
         from submit_spr5_compile import make_manifest
@@ -167,7 +188,7 @@ def work(directory, slot):
         target = "quartus-full" if dispatch["mode"] == "full" else "quartus-quick"
         manifest = make_manifest(repo, directory, [target, "MIN_WNS=-0.799", "WORKFLOW_NOTIFY=0"])
         manifest.update(validation_receipt=str(directory / "validation.json"),
-                        source_manifest=str(directory / "sources.submitted.json"), site="p0", slot=slot)
+                        source_manifest=str(directory / "sources.submitted.json"), site="p0", slot=slot, seed=seed)
         save(directory / "manifest.json", **manifest)
         # The design's existing runner owns source audits, report freshness and the timing gate.
         started = time.time_ns()
@@ -215,6 +236,7 @@ def main():
         if action == "submit":
             cmd.add_argument("mode", choices=("full", "quick"))
             cmd.add_argument("--quiet", action="store_true")
+            cmd.add_argument("--seed", type=int)
     args = parser.parse_args()
     if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}", args.run_id):
         raise ValueError("invalid run ID")
@@ -224,7 +246,7 @@ def main():
     elif args.action == "verify":
         print("Verified", verify(directory, staging=True), directory)
     elif args.action == "submit":
-        submit(directory, args.slot, args.mode, not args.quiet)
+        submit(directory, args.slot, args.mode, not args.quiet, args.seed)
     elif args.action == "work":
         return work(directory, args.slot)
     elif args.action == "launch":
