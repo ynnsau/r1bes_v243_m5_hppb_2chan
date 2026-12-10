@@ -105,6 +105,16 @@ change the hardware result; see recovery below.
 
 ## 4. Run the Complete Simulation Gate
 
+P0 is the default host for new WPPP simulations. From a prepared P0 checkout run the complete gate with the locally configured simulator and the CPU reservation shared with Remap.
+
+```bash
+python3 tools/run_p0_sim.py validate --jobs 4
+```
+
+The read-ID diagnostic has separate directed, replay and stream-scale groups. [Read-ID simulation guide](wppp_integration_sim/read_id/README.md)
+
+For a requested SPR5 Slurm run, use the following command.
+
 ```bash
 tools/run_spr5.sh simulation sim-validate
 ```

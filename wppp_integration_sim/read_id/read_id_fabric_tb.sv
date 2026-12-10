@@ -239,7 +239,7 @@ module read_id_fabric_port #(parameter int PORT=0)(input bit clk, output bit don
         if (profile=="delayed") check(delay_done && recovery_at==1024+delayed_tag,"late response coverage");
         if (profile=="all_ids") check(max_live==1024,"failed to exercise all IDs occupied");
         if (profile=="stream") begin
-            check(line_count==128 && max_live>=64 && reordered>0,"sustained-stream coverage");
+            check((line_count==64 || line_count==128) && max_live>=64 && reordered>0,"sustained-stream coverage");
             check(address(0)==address(LINES_PER_PORT) && line(0)!=line(LINES_PER_PORT),
                   "arena reuse must distinguish old and new data");
         end

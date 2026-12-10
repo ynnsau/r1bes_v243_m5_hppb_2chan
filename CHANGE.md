@@ -6,7 +6,7 @@ in the relevant simulation README.
 
 ## 2026-12-10
 
-Added an opt-in read-ID diagnostic covering sustained two-port traffic, exhaustive table updates, replay of the SPR4 SignalTap windows and controlled reproduction of the stream stall. The external write scoreboard covers a late reply after a live table clear and ID reuse. A sustained 128-line profile drives 25,165,824 reads through both engines in one run. [Read-ID simulation](wppp_integration_sim/read_id/README.md)
+Added an opt-in read-ID diagnostic covering sustained two-port traffic, exhaustive table updates, replay of the SPR4 SignalTap windows and controlled reproduction of the stream stall. The external write scoreboard covers a late reply after a live table clear and ID reuse. Each of two stream profiles drives 25,165,824 reads through both engines. The page-split profile matches the 64-line limit at the translator output. P0 is the default simulation host. [Read-ID simulation](wppp_integration_sim/read_id/README.md)
 
 ## 2026-12-09
 

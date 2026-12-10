@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
-GROUPS = ("all", "bounded", "table", "replay", "cause", "clear", "fabric", "soak", "long-stream")
+GROUPS = ("all", "bounded", "table", "replay", "cause", "clear", "fabric", "soak", "long-stream", "board-stream")
 
 # The two words after "pair" describe the fate of ID 874 followed by ID zero.
 CAUSE_TAGS = {
@@ -20,6 +20,7 @@ CAUSE_TAGS = {
     "pair_stale_stale": (874,),
     "pair_extra_late": (874,),
     "pair_extra_stale": (874,),
+    "wrong_index": (49, 634, 874, 959),
     "extra_gap": (0, 49, 634, 874, 959, 1023),
     "extra_boundary": (49, 634, 874, 959),
     "extra_abort": (49, 634, 874, 959),
@@ -66,6 +67,7 @@ def cases(group):
 
     if group in ("all", "bounded", "fabric"):
         fabric("stream_sample", "stream", 128, 16384)
+        fabric("stream_page_sample", "stream", 64, 16384)
         for length in (1, 8, 63, 64, 65, 127, 128):
             fabric(f"fragment_{length}", "fast", length)
         for profile in ("all_ids", "aw_stall", "w_stall", "aw_w_stall", "pause", "owners", "errors", "reset"):
@@ -79,6 +81,9 @@ def cases(group):
             fabric(f"soak_{seed}", "random", 128, 262144, seed)
     if group in ("all", "long-stream"):
         fabric("stream_24m", "stream", 128, 12 * 1024 * 1024)
+    if group in ("all", "board-stream"):
+        # The production translator splits an aligned 128-line host hint at the 4 KiB boundary.
+        fabric("stream_24m_page_split", "stream", 64, 12 * 1024 * 1024)
     return rows
 
 

@@ -13,9 +13,12 @@ module read_id_cause_tb;
     logic [63:0] araddr, enqueue_addr, reply_addr;
     logic [511:0] rdata;
     wppprefetch_rw_pipe_t pushed;
-    bit extra_set, omit_set, omit_clear;
+    bit extra_set, omit_set, omit_clear, wrong_set_id;
+    logic [63:0] sequence_base=BASE, blocked_pa;
+    logic [9:0] sampled_alloc_id;
     string mode;
     int tag, victim, stop_at;
+    assign sampled_alloc_id=wrong_set_id ? 10'(tag) : arid[9:0];
 
     always #1.25 clk = !clk;
     wppp_hb_req req(.axi4_mm_clk(clk), .axi4_mm_rst_n(rst_n),
@@ -28,7 +31,7 @@ module read_id_cause_tb;
         .hint_fifo_full_episode_count(), .hint_fifo_ready(queue_ready));
     wppp_lut lut(.axi4_mm_clk(clk), .axi4_mm_rst_n(rst_n), .flush_lut(flush),
         .write_lut((ar_fire && !omit_set) || extra_set), .read_lut(r_fire && !omit_clear),
-        .curr_arid(arid[9:0]), .curr_araddr(araddr), .curr_rid(read_id), .lut_in_use(busy),
+        .curr_arid(sampled_alloc_id), .curr_araddr(araddr), .curr_rid(read_id), .lut_in_use(busy),
         .lut_valid(valid), .push_page_addr_r(reply_addr));
     wppp_hb_resp resp(.axi4_mm_clk(clk), .axi4_mm_rst_n(rst_n), .rid(rid), .rdata(rdata),
         .rresp(2'b00), .rlast(1'b1), .ruser(1'b0), .rvalid(return_valid), .rready(rready),
@@ -48,7 +51,7 @@ module read_id_cause_tb;
     bit [1023:0] external_live;
 
     function automatic logic [63:0] address(input int seq);
-        return BASE+64*seq;
+        return sequence_base+64*seq;
     endfunction
     function automatic logic [511:0] payload(input int seq);
         logic [63:0] marker;
@@ -137,6 +140,16 @@ module read_id_cause_tb;
             $fatal(1,"need MODE and a ten-bit TAG");
         // For tag zero, use its first reuse; this gives the injected edge a real predecessor.
         victim=tag==0 ? 1024 : tag;
+        if (mode=="wrong_index") begin
+            case (tag)
+                634: blocked_pa=64'h820e8abd80;
+                874: blocked_pa=64'h820e8a1a00;
+                49: blocked_pa=64'h820ef57300;
+                959: blocked_pa=64'h820ef51700;
+                default: $fatal(1,"wrong-index case needs an observed board ID");
+            endcase
+            sequence_base=blocked_pa-64*victim;
+        end
         pair_mode=mode=="pair_late_late" || mode=="pair_late_stale" || mode=="pair_stale_late" ||
                   mode=="pair_stale_stale" || mode=="pair_extra_late" || mode=="pair_extra_stale";
         if (pair_mode) check(tag==874,"two-ID cases recreate episode one on port 1");
@@ -144,13 +157,13 @@ module read_id_cause_tb;
         hold_zero=mode=="pair_late_late" || mode=="pair_stale_late" || mode=="pair_extra_late";
         add_primary=mode=="pair_extra_late" || mode=="pair_extra_stale";
         extra_in_gap=mode=="extra_gap" || mode=="extra_boundary" || mode=="extra_abort";
-        stop_at=extra_in_gap ? victim : victim+1024;
-        should_stall=pair_mode || extra_in_gap || mode=="miss_clear" || mode=="late_return" || mode=="live_flush";
+        stop_at=extra_in_gap || mode=="wrong_index" ? victim : victim+1024;
+        should_stall=mode=="wrong_index" || pair_mode || extra_in_gap || mode=="miss_clear" || mode=="late_return" || mode=="live_flush";
         repeat(4) @(negedge clk);
         rst_n=1;
         forever begin
             @(negedge clk);
-            ready=1; return_valid=0; flush=0; extra_set=0; omit_set=0; omit_clear=0;
+            ready=1; return_valid=0; flush=0; extra_set=0; wrong_set_id=0; omit_set=0; omit_clear=0;
             enqueue=queue_ready && enqueued<TOTAL;
             enqueue_addr=address(enqueued);
             length=1;
@@ -161,6 +174,10 @@ module read_id_cause_tb;
                     length=victim-enqueued;
                 if (enqueued+length>TOTAL) length=TOTAL-enqueued;
             end
+            if (mode=="wrong_index") begin
+                length=64-int'((address(enqueued)>>6)&63);
+                if (enqueued+length>TOTAL) length=TOTAL-enqueued;
+            end
             hint_lines=16'(length);
             abort_input=mode=="extra_abort" && reads==victim && !injected;
             if ((mode=="extra_held" || mode=="extra_offer") && !injected && reads==victim) ready=0;
@@ -168,6 +185,11 @@ module read_id_cause_tb;
                 check(req.active_valid && req.active_addr_in_range && req.lines_remaining!=0 &&
                       arid[9:0]==tag && !req.ar_pending && !arvalid && busy && rready && ready,
                       "expected the SPR4 idle-channel / busy-next-ID signature");
+                if (mode=="wrong_index") begin
+                    check(araddr==blocked_pa && req.lines_remaining==64-int'(blocked_pa[11:6]),
+                          "stalled line and remaining lines must match the board recovery burst");
+                    $display("EXACT_STALL tag=%0d PA=%h remaining=%0d",tag,araddr,req.lines_remaining);
+                end
                 stall_live=reads-returns;
                 if (pair_mode) begin
                     check(primary_exercised && zero_exercised && lut.id2addr_valids[0] &&
@@ -220,17 +242,22 @@ module read_id_cause_tb;
                 if (mode=="extra_offer" && reads==victim && arvalid && !ready && !req.ar_pending)
                     extra_set=1;
                 if (mode=="extra_held" && reads==victim && arvalid && !ready && req.ar_pending) extra_set=1;
+                if (mode=="wrong_index" && reads==victim-1 && ar_fire) begin
+                    check(!busy && !lut.id2addr_valids[tag] && req.lines_remaining>1 &&
+                          araddr+64==blocked_pa,"both candidate IDs must be free inside a page");
+                    wrong_set_id=1;
+                end
                 if (mode=="miss_set" && ar_fire && reads==victim) omit_set=1;
                 if (mode=="miss_clear" && r_fire && current.seq==victim) omit_clear=1;
                 if (mode=="flush_at_ar" && ar_fire && reads==victim) flush=1;
                 // Stop offering hints ahead of time and let all outstanding traffic drain.
                 if (mode=="idle_flush" && enqueued==victim && reads==victim && returns==victim &&
                     quiet>=8) flush=1;
-                if (extra_set || omit_set || omit_clear || flush) begin injected=1; injected_at=reads; end
+                if (extra_set || wrong_set_id || omit_set || omit_clear || flush) begin injected=1; injected_at=reads; end
             end
             if (mode=="idle_flush" && !injected && enqueued>=victim) enqueue=0;
             if (reads==TOTAL && returns==TOTAL && quiet>=12) begin
-                lost_expected=(mode=="miss_set" || mode=="live_flush" || mode=="duplicate_reuse") ? 1 : 0;
+                lost_expected=(mode=="wrong_index" || mode=="miss_set" || mode=="live_flush" || mode=="duplicate_reuse") ? 1 : 0;
                 // The global flush also invalidates other genuine reads that were in flight.
                 if (mode=="flush_at_ar") begin
                     check(missing>0 && missing<=6,"flush at accepted AR did not drop a bounded in-flight set");
