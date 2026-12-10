@@ -4,9 +4,11 @@ SPR4 recorded 517 warm hits, one sustained full episode on each engine's hint FI
 
 ## Analyzer and build setup
 
+The `codex/wppp-v3-engine-fixes-stp` project enables the focused analyzer on the repaired engines. On the December 9 fresh SPR4 boot, a cold one-line hint filled the ATC and a warm hint to each engine produced zero pushes. With one warm fragment already assigned to engine 0, its FIFO first filled on the 256th additional one-line hint. On original v3, SPR5 reproduced that threshold when zero read addresses transferred. A model accepting one read before stalling filled on the 257th additional hint. For the first capture, arm on enqueue before sending the warm hint and compare the engine and external port ARVALID/ARREADY on the same clock edge.
+
 The production project lists `m5_impl.stp`. Its existing WPPP instance has 2,659 data bits, 38 trigger bits and 4,096 samples, with several names from an older request stage. The separate `mig_merge.stp` targets migration. The [focused analyzer](../hardware_test_design/wppp_v3_stall.stp) captures both WPPP engines and both external CXL ports on `ip2hdm_clk`. Its 278 data bits and 10 trigger bits capture 1,024 clocks (2.56 µs at 400 MHz). Each address bus shows bits 51 through 6. Append six zero bits to read it as an aligned byte address.
 
-Use a separate debug worktree. To instrument the original v3 datapath for comparison, branch from `70ef830` and bring over just the analyzer and switch from this branch. To instrument the repaired datapath, start the debug worktree at the repair commit and skip the restore command.
+To prepare another instrumented worktree, use the steps below. For the original v3 datapath, branch from `70ef830` and bring over the analyzer and switch. For the repaired datapath, branch from `9328c70` and skip the restore command. The debug branch named above already includes the switch.
 
 ```bash
 # In the separate v3 debug worktree
