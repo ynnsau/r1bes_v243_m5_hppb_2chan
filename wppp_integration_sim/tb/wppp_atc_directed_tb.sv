@@ -6,7 +6,7 @@ module wppp_atc_directed_tb #(
     parameter int TEST_LATENCY = 440
 );
     localparam int WARM_HIT_CYCLES = 8;
-    localparam int LOOKUP_TO_MISS = 6;
+    localparam int LOOKUP_TO_RESERVATION = 7;
     logic clk = 0;
     always #1.25 clk = ~clk;
     logic rst_n = 0;
@@ -60,8 +60,13 @@ module wppp_atc_directed_tb #(
             first_release_cycle=cycle_number;
         if(rst_n && dut.TRANSLATED.cache_insert_commit && first_commit_cycle<0)
             first_commit_cycle=cycle_number;
-        if (rst_n && dut.TRANSLATED.mshr_allocate_event && dut.TRANSLATED.mshr_release_event)
+        if (rst_n && dut.TRANSLATED.mshr_allocate_event && dut.TRANSLATED.mshr_release_event) begin
             simultaneous_reuse++;
+            if (test_name == "RUN_ATC_TIMER_REUSE")
+                check(dut.TRANSLATED.allocation_record.set_index == dut.TRANSLATED.due_fill.set_index &&
+                      dut.TRANSLATED.allocation_record.way != dut.TRANSLATED.due_fill.way,
+                      "expected simultaneous release and reservation in different ways of one set");
+        end
         if (rst_n && dut.TRANSLATED.cache_lookup_valid && !dut.TRANSLATED.cache_lookup_ready && !flush_busy)
             fill_lookup_stalls++;
         if (rst_n && out_valid && (out_sel ? ready1 : ready0)) begin
@@ -94,7 +99,7 @@ module wppp_atc_directed_tb #(
     task automatic timer_reuse;
         send_hint(64'h20000000, 1);
         cycles(TEST_LATENCY-2);
-        send_hint(64'h20001000, 1, 1);
+        send_hint(64'h20021000, 1, 1);
         cycles(2*TEST_LATENCY+20);
         check(simultaneous_reuse==1, $sformatf("timer collision not reached: %0d", simultaneous_reuse));
         check(stats[3]==2, "two unique misses must be admitted");
@@ -111,14 +116,14 @@ module wppp_atc_directed_tb #(
         end
         check(stats[4]==2, $sformatf("timer reuse lost a fill: expected 2, actual %0d",stats[4]));
         check(status[16:8]==0, "timer reuse left orphaned outstanding translation");
-        send_hint(64'h20000000,1); send_hint(64'h20001000,1,1); cycles(30);
+        send_hint(64'h20000000,1); send_hint(64'h20021000,1,1); cycles(30);
         check(emissions==2, "both completed translations must hit");
-        check(observed_addr[0]==64'h10000000 && observed_addr[1]==64'h10001000,
+        check(observed_addr[0]==64'h10000000 && observed_addr[1]==64'h10021000,
               "timer reuse returned wrong translated address");
         // Repeat a cold page so lookup reaches the cache in its fill cycle.
         // Same-set fill arbitration must stall the lookup and then report hit.
         send_hint(64'h60000000,1);
-        cycles(TEST_LATENCY + LOOKUP_TO_MISS - 2);
+        cycles(TEST_LATENCY + LOOKUP_TO_RESERVATION - 2);
         send_hint(64'h60000000,1);
         cycles(40);
         check(fill_lookup_stalls>=2, "simultaneous same-set fill/lookup was not arbitrated");
@@ -167,7 +172,7 @@ module wppp_atc_directed_tb #(
     endtask
     task automatic max_hint;
         send_hint(64'h30000fc0,65535);
-        cycles(1025 * (LOOKUP_TO_MISS + 1) + TEST_LATENCY + 30);
+        cycles(1025 * (LOOKUP_TO_RESERVATION + 1) + TEST_LATENCY + 30);
         check(stats[1]==1025 && stats[3]==1025 && stats[4]==1025,
               $sformatf("max hint expected 1025 cold pages: miss %0d unique %0d fill %0d",stats[1],stats[3],stats[4]));
         check(emissions==0 && stats[6]==0 && stats[8]==0 && stats[9]==0,"max hint dropped/misclassified work");
@@ -182,6 +187,7 @@ module wppp_atc_directed_tb #(
     endfunction
     task automatic mshr;
         int release_cycle, fifo_to_lookup_cycles;
+        logic [63:0] drops_before, cancels_before;
         for(int i=0;i<9;i++) send_hint(collision_va(i),1);
         send_hint(collision_va(0),1); cycles(100);
         check(stats[1]==10 && stats[3]==8 && stats[2]==1 && stats[8]==1,
@@ -214,13 +220,15 @@ module wppp_atc_directed_tb #(
         check(status[16:8] == 8, $sformatf("ninth lookup occupancy %0d, expected 8 before release %0d at cycle %0d",
               status[16:8], release_cycle, cycle_number));
         do @(posedge clk); while (!dut.TRANSLATED.miss_event);
-        check(status[16:8] == 7 && dut.TRANSLATED.mshr_allocate_event,
-              "miss did not use the way freed during its lookup");
+        check(status[16:8] == 7 && !dut.TRANSLATED.mshr_allocate_event,
+              "miss classified before the way was released or bypassed the reservation stage");
+        @(posedge clk);
+        check(dut.TRANSLATED.mshr_allocate_event, "freed way was not reserved on the next edge");
         settle();
         check(stats[3] == 18 && stats[4] == 18 && stats[8] == 1,
               "in-flight MSHR set read lost or duplicated a fill");
 
-        // Flush on the edge when the reserved miss writes its wide payload.
+        // Flush immediately after the miss has committed to the table and timer.
         send_hint(64'h71ffe000, 1);
         do @(posedge clk); while (!dut.TRANSLATED.mshr_allocate_event);
         flush_cache();
@@ -233,6 +241,25 @@ module wppp_atc_directed_tb #(
         cycles(20);
         check(stats[3] == 20 && stats[4] == 19, "reserved slot could not be reused");
         expect_fragment(emissions-1, 64'h61ffe000, 1);
+
+        // Flush between selection and commit. This is an active hint, with
+        // neither an outstanding MSHR nor a timer record to cancel.
+        drops_before = stats[10];
+        cancels_before = stats[11];
+        send_hint(64'h72ffe000, 1);
+        do @(posedge clk); while (!dut.TRANSLATED.miss_event);
+        check(!dut.TRANSLATED.mshr_allocate_event, "table written on miss classification");
+        flush_cache();
+        settle();
+        check(stats[3] == 20 && stats[4] == 19 && status[16:8] == 0 &&
+              stats[10] == drops_before + 1 && stats[11] == cancels_before,
+              "flush committed the pending reservation or miscounted it");
+        send_hint(64'h72ffe000, 1); send_hint(64'h72ffe000, 1);
+        settle();
+        check(stats[3] == 21 && stats[4] == 20 && stats[2] == 2,
+              "retry after flush or duplicate miss produced an extra reservation");
+        send_hint(64'h72ffe000, 1); cycles(20);
+        expect_fragment(emissions-1, 64'h62ffe000, 1);
     endtask
 
     task automatic minimum_latency;
@@ -363,10 +390,9 @@ module wppp_atc_directed_tb #(
             va=64'h70000000+(64'(phase+5)<<12);
             before_fill=stats[4]; before_unique=stats[3]; before_emissions=emissions;
             send_hint(va,1);
-            // Use the lookup-to-miss delay between cache acceptance and
-            // miss classification. Offset the second hint to place its cache
+            // Offset by the lookup-to-reservation delay to place the next cache
             // request immediately before, during, or after the delayed fill.
-            cycles(TEST_LATENCY + LOOKUP_TO_MISS - 2 + phase);
+            cycles(TEST_LATENCY + LOOKUP_TO_RESERVATION - 2 + phase);
             send_hint(va,1);
             settle();
             $display("WPPP_ATC_FILL_PHASE: offset=%0d unique=%0d fills=%0d emitted=%0d",
