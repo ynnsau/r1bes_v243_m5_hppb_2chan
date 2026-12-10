@@ -4,6 +4,10 @@ Reverse-chronological outcomes for WPPP source, verification, and workflow
 changes. Open issue state belongs in `BUG.md`; detailed test contracts belong
 in the relevant simulation README.
 
+## 2026-12-10
+
+Added an opt-in read-ID diagnostic covering sustained two-port traffic, exhaustive table updates, replay of the SPR4 SignalTap windows and controlled reproduction of the stream stall. The address and payload checks also cover a late reply after a live table clear and ID reuse. [Read-ID simulation](wppp_integration_sim/read_id/README.md)
+
 ## 2026-12-09
 
 The v3 engine now retires out-of-range remainders, counts matched read errors,

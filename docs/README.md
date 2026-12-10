@@ -20,6 +20,8 @@ competing sources of truth.
 - [`../wppp_integration_sim/README.md`](../wppp_integration_sim/README.md):
   AXI integration boundary, fake CXL/MC responsibilities, tests, and planned
   extensions.
+- The [read-ID simulation guide](../wppp_integration_sim/read_id/README.md) covers
+  the SPR4 stream stall, trace replay, stress cases and directed recovery tests.
 - [`../hardware_test_design/common/prefetch/README.md`](../hardware_test_design/common/prefetch/README.md):
   stable WPPP module contracts, assumptions, and active-versus-legacy map.
 - [`WPPP_ATC_CSR.md`](WPPP_ATC_CSR.md): software-visible WPPP translation-cache

@@ -25,6 +25,12 @@ sim-integration-atc:
 sim-atc-directed:
 	$(MAKE) -C wppp_integration_sim sim-atc-directed WORKFLOW_NOTIFY=$(WORKFLOW_NOTIFY) JOBS=$(JOBS)
 
+# Independent read-ID diagnostic suite. Each run creates its own Questa library.
+READ_ID_GROUP ?= all
+.PHONY: sim-read-id
+sim-read-id:
+	python3 wppp_integration_sim/read_id/run_cases.py --group $(READ_ID_GROUP)
+
 .PHONY: sim-axi-contention sim-axi-controls sim-axi-repro
 sim-axi-contention sim-axi-controls sim-axi-repro:
 	$(MAKE) -C wppp_integration_sim/axi_contention $@
@@ -117,6 +123,7 @@ help:
 	@echo "  sim-integration-atc      generated-IP ATC cold-miss/fill/hit path"
 	@echo "  sim-atc-directed        translation/flush/pressure/ABI/CDC regression"
 	@echo "  sim-validate            all maintained suites plus known-defect classification"
+	@echo "  sim-read-id             WPPP AXI read-ID stall, replay, stress, and recovery"
 	@echo "  sim-integration-smoke    AXI host pass-through plus one full hint"
 	@echo "  sim-integration-focused  smoke plus dual-engine/concurrent traffic"
 	@echo "  sim-integration-full     focused plus inactive-HPPB isolation"

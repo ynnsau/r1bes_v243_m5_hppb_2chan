@@ -1,6 +1,6 @@
 # Known WPPP Bugs and Contract Risks
 
-Last updated 2026-12-09.
+Last updated 2026-12-10.
 
 This is the issue/status index. Stable behavior belongs in the prefetch module
 contract, test definitions belong in the relevant simulation README, and
@@ -25,6 +25,7 @@ completed outcomes belong in `CHANGE.md`.
 | [`WPPP-ATC-RAM-013`](#wppp-atc-ram-013-replacement-pointers-expand-into-registers) | Inference corrected | FPGA area/timing | Isolated Quartus 25.3 synthesis comparison |
 | [HPPB migration FIFO credits](wppp_integration_sim/axi_contention/README.md) | Fixed, simulation verified | Migration completion and data | 256-slot boundary, concurrent migration and cacheline pushes, delayed replies and reset |
 | [Shared AXI address and response backpressure](wppp_integration_sim/axi_contention/README.md#current-behavior) | Fixed, simulation verified | Protocol | Contended AR/AW hold their owner. Stalled R/B reach the tagged client exactly once. |
+| [SPR4 WPPP read ID stays busy](wppp_integration_sim/read_id/README.md) | Open on P0 seed 1, `41d126f` | Sustained push can stop on both ports | Two hardware episodes. Request-ID timing violations and delayed replies remain candidate causes. |
 
 ## WPPP-AR-DEQUEUE-001: Final Hint Can Dequeue Before AR Handshake
 
