@@ -42,6 +42,27 @@ On P0, the live directory is `/home/yans3/Documents/wppp_p0/runs/<run_id>/`. Col
 
 After a disconnect, inspect `status` using the same ID. A completed systemd unit normally shows `inactive`. Read `job_result.status` for the outcome. If a staged or dispatched attempt is interrupted, preserve its directory. Check its unit and any `dispatch_error.json` before starting another attempt under a fresh ID.
 
+## Publish a WPPP bitstream
+
+1. Select the **run ID and slot**. In the P0 run directory, confirm the source commit in `design.json`, the effective seed in `fitter-seed.json`, simulation in `validation.json`, and the timing result in `full/result.json`. The assembler report in `full/reports/fresh/cxltyp2_ed.asm.rpt` identifies the fitted SOF. The run's QSF identifies the associated SignalTap file with `USE_SIGNALTAP_FILE`.
+2. On P0, make a fresh conversion directory under `/home/yans3/Documents/wppp_p0/pof/`. Place the [WPPP conversion recipe](convert.pfg) in it as `convert.pfg`. Use the selected run's SOF and STP. Both P0 slots use the same flash layout. The following commands run from that conversion directory with `run_id` set to the selected ID.
+
+   ```bash
+   set -euo pipefail
+   design_dir="/home/yans3/Documents/wppp_p0/runs/$run_id/source/hardware_test_design"
+   mkdir -p output_files
+   cp "$design_dir/output_files/cxltyp2_ed.sof" output_files/
+   cp "$design_dir/wppp_v3_stall.stp" .
+   /home/yans3/Documents/remap_dev/tools/local/remap_env.sh quartus_pfg -c convert.pfg > conversion.log 2>&1
+   sha256sum output_file.pof output_file_pof.map output_files/cxltyp2_ed.sof wppp_v3_stall.stp > from-p0.sha256
+   ```
+
+3. On SPR5, copy that conversion directory into `/research/yans3/gitdoc/m5_wppp_compile_runs/p0-results/<run-id>/`. Run `sha256sum -c from-p0.sha256` there. Confirm PFG succeeded and the map places option bits at `0x00010000` and P1 at `0x00020000`. The PFG recipe selects AVST x8 and `CFI_2Gb`.
+4. Publish the POF, SOF, and map under `/fast-lab-share/yans3/bitstreams/wppp_bitstream/` as `wppp_p0_<slot>_<short-sha>_<YYYYMMDD>.{pof,sof,map}`, using the Chicago build date. Verify their bytes and the shared `wppp_v3_stall.stp` against the P0 checksums. For a new STP, archive its predecessor and publish the one from this fit. Record the run, seed, timing and hashes beside the POF in a Markdown file with the same basename.
+5. Save the active `wppp_atc.cdf` as `previous.cdf` in the release archive. Create `next.cdf` by replacing only the existing `PFLPath("…")` value with the absolute shared POF path. The MAX 10 `10M50DAF256` entry uses `QSPI_2GB` and the JTAG chain runs at 16 MHz. Stage the new CDF in the shared directory. After the payloads pass verification, rename it over `wppp_atc.cdf` and read back the path and POF hash.
+
+The December 10, 2026 publication used design `41d126f`. The filenames, hashes and archive paths are recorded in `/fast-lab-share/yans3/bitstreams/wppp_bitstream/wppp_p0_v2_41d126f_20261210.md`. [P0 v2 seed-1 build](https://janux-spr5-yans3.taild9b448.ts.net/wppp-jobs/runs/p0-20261210T144746-0600_fifo_clear_seed1_41d126f)
+
 ## Host setup
 
 The SPR5 controller uses the pinned P0 SSH host key through the local Tailscale SOCKS proxy on port 1055. The bare cache at `/home/yans3/Documents/wppp_p0/source.git` fetches the published SHA from the WPPP Git origin. Staging transfers the validated build files and generated IP companions, checks the commit and receipt again on P0 and runs `make quartus-ip-check`.
