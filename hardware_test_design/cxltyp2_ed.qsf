@@ -282,4 +282,6 @@ set_global_assignment -name IP_FILE common/ip/fifo/fifo_32w_73d.ip
 set_global_assignment -name IP_FILE common/ip/fifo/fifo_128w_588d.ip
 set_global_assignment -name IP_FILE ip/bram_wppp_atc/bram_b512_d16384.ip
 set_global_assignment -name IP_FILE ip/fifo_wppp_atc/fifo_81b_32d.ip
+set_global_assignment -name IP_FILE ip/fifo_wppp_atc/fifo_73b_256d_sclr.ip
+set_global_assignment -name IP_FILE ip/fifo_wppp_atc/fifo_588b_256d_sclr.ip
 set_global_assignment -name ENABLE_LOGIC_ANALYZER_INTERFACE ON

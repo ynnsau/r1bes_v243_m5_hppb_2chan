@@ -1,0 +1,18 @@
+# system info fifo_73b_256d_sclr on 2026.12.10.14:36:11
+system_info:
+name,value
+DEVICE,AGIB027R29A1E2VR3
+DEVICE_FAMILY,Agilex 7
+GENERATION_ID,0
+#
+#
+# Files generated for fifo_73b_256d_sclr on 2026.12.10.14:36:11
+files:
+filepath,kind,attributes,module,is_top
+sim/fifo_73b_256d_sclr.v,VERILOG,CONTAINS_INLINE_CONFIGURATION,fifo_73b_256d_sclr,true
+fifo_1941/sim/fifo_73b_256d_sclr_fifo_1941_fmvtg2y.v,VERILOG,,fifo_73b_256d_sclr_fifo_1941_fmvtg2y,false
+#
+# Map from instance-path to kind of module
+instances:
+instancePath,module
+fifo_73b_256d_sclr.fifo_0,fifo_73b_256d_sclr_fifo_1941_fmvtg2y

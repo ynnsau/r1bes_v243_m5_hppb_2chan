@@ -28,6 +28,10 @@
 
     # Fitter Assignments
     # ==================
+    # The P0 handoff can select a placement seed for each fit of the same revision.
+    if {[info exists ::env(WPPP_FITTER_SEED)]} {
+        set_global_assignment -name SEED $::env(WPPP_FITTER_SEED)
+    }
     set_global_assignment -name FINAL_PLACEMENT_OPTIMIZATION ALWAYS
     set_global_assignment -name ALM_REGISTER_PACKING_EFFORT LOW
     set_global_assignment -name QII_AUTO_PACKED_REGISTERS "NORMAL"

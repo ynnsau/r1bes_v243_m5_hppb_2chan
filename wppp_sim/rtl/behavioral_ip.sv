@@ -3,13 +3,14 @@
 // timing contracts exercised by the standalone simulation. Quartus continues
 // to use the generated IP selected by cxltyp2_ed.qsf.
 
-module fifo_32w_73d (
+module fifo_73b_256d_sclr (
     input  logic [72:0] data,
     input  logic        wrreq,
     input  logic        rdreq,
     input  logic        clock,
+    input  logic        sclr,
     output logic [72:0] q,
-    output logic [4:0]  usedw,
+    output logic [7:0]  usedw,
     output logic        full,
     output logic        empty
 );
@@ -22,9 +23,7 @@ module fifo_32w_73d (
     assign empty = (count == 0);
     assign full = (count == DEPTH);
     assign q = empty ? '0 : storage[read_pointer];
-    // The production RTL keeps the historical five-bit debug connection even
-    // though the current IP metadata requests 256 entries.
-    assign usedw = count[4:0];
+    assign usedw = count[7:0];
 
     initial begin
         read_pointer = '0;
@@ -33,32 +32,39 @@ module fifo_32w_73d (
     end
 
     always @(posedge clock) begin
-        unique case ({wrreq && !full, rdreq && !empty})
-            2'b10: begin
-                storage[write_pointer] <= data;
-                write_pointer <= write_pointer + 1'b1;
-                count <= count + 1'b1;
-            end
-            2'b01: begin
-                read_pointer <= read_pointer + 1'b1;
-                count <= count - 1'b1;
-            end
-            2'b11: begin
-                storage[write_pointer] <= data;
-                write_pointer <= write_pointer + 1'b1;
-                read_pointer <= read_pointer + 1'b1;
-            end
-            default:;
-        endcase
+        if (sclr) begin
+            read_pointer <= '0;
+            write_pointer <= '0;
+            count <= '0;
+        end else begin
+            unique case ({wrreq && !full, rdreq && !empty})
+                2'b10: begin
+                    storage[write_pointer] <= data;
+                    write_pointer <= write_pointer + 1'b1;
+                    count <= count + 1'b1;
+                end
+                2'b01: begin
+                    read_pointer <= read_pointer + 1'b1;
+                    count <= count - 1'b1;
+                end
+                2'b11: begin
+                    storage[write_pointer] <= data;
+                    write_pointer <= write_pointer + 1'b1;
+                    read_pointer <= read_pointer + 1'b1;
+                end
+                default:;
+            endcase
+        end
     end
 endmodule
 
 
-module fifo_128w_588d (
+module fifo_588b_256d_sclr (
     input  logic [587:0] data,
     input  logic         wrreq,
     input  logic         rdreq,
     input  logic         clock,
+    input  logic         sclr,
     output logic [587:0] q,
     output logic [7:0]   usedw,
     output logic         full,
@@ -82,23 +88,29 @@ module fifo_128w_588d (
     end
 
     always @(posedge clock) begin
-        unique case ({wrreq && !full, rdreq && !empty})
-            2'b10: begin
-                storage[write_pointer] <= data;
-                write_pointer <= write_pointer + 1'b1;
-                count <= count + 1'b1;
-            end
-            2'b01: begin
-                read_pointer <= read_pointer + 1'b1;
-                count <= count - 1'b1;
-            end
-            2'b11: begin
-                storage[write_pointer] <= data;
-                write_pointer <= write_pointer + 1'b1;
-                read_pointer <= read_pointer + 1'b1;
-            end
-            default:;
-        endcase
+        if (sclr) begin
+            read_pointer <= '0;
+            write_pointer <= '0;
+            count <= '0;
+        end else begin
+            unique case ({wrreq && !full, rdreq && !empty})
+                2'b10: begin
+                    storage[write_pointer] <= data;
+                    write_pointer <= write_pointer + 1'b1;
+                    count <= count + 1'b1;
+                end
+                2'b01: begin
+                    read_pointer <= read_pointer + 1'b1;
+                    count <= count - 1'b1;
+                end
+                2'b11: begin
+                    storage[write_pointer] <= data;
+                    write_pointer <= write_pointer + 1'b1;
+                    read_pointer <= read_pointer + 1'b1;
+                end
+                default:;
+            endcase
+        end
     end
 endmodule
 

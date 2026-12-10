@@ -64,15 +64,14 @@ pings; keep `WORKFLOW_NOTIFY=0` for local iteration.
 
 `rtl/behavioral_ip.sv` supplies simulation models for:
 
-- `fifo_32w_73d`: 73-bit, depth-256, synchronous show-ahead hint FIFO;
-- `fifo_128w_588d`: 588-bit, depth-256, synchronous show-ahead NCP FIFO;
+- `fifo_73b_256d_sclr`: 73-bit, depth-256, synchronous show-ahead hint FIFO;
+- `fifo_588b_256d_sclr`: 588-bit, depth-256, synchronous show-ahead NCP FIFO;
 - `w4096_d64`: dual-port storage with the read latency required by the active
   LUT/response pipeline.
 
-The model deliberately matches active RTL port widths, including truncated
-debug `usedw` signals. It does not prove that regenerated vendor IP has the
-same port metadata, primitive mapping, reset behavior, or implementation
-timing. Quartus elaboration is the integration gate for those properties.
+Both FIFO models clear synchronously on engine reset and expose an eight-bit
+occupancy count. The integration suite exercises the generated Intel FIFO HDL,
+including reset with pending work and the first cacheline after reset.
 
 The standalone top also does not instantiate AFU hint snooping, the WPPP
 translation cache/MSHR stage, the two-engine round-robin, the HPPB AXI

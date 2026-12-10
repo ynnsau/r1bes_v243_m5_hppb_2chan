@@ -115,6 +115,7 @@ ATC integration and directed test targets.
 | `RUN_INT_HINT_SEQUENCE` | Stress | Checks an off-page write, sparse/zero slots, two safely separated hint lines, selector continuity, both engines, and exact copied data. |
 | `RUN_INT_ATC_COLD_HIT` | ATC | Uses the production 48/16 record: the first reference misses and is dropped, delayed service inserts one translation, and a repeated reference hits and completes exact fake-MC-to-CPU copies. |
 | `RUN_INT_ATC_ENGINE_STALL` | ATC | Both sinks take W first and stall AW until both engines throttle R. After release, check 320 distinct cachelines per port and ten cold/warm pages. |
+| `RUN_INT_ENGINE_FIFO_RESET` | ATC | Reset an engine with a pending read, a queued hint, and a queued push. Check the first fresh address, data, and handshake latency with both generated FIFOs. |
 
 `wppp_atc_directed_tb` uses full production cache geometry, generated RAM/FIFO
 models, the translation stage, hint snoop, and statistics CDC. It drives public

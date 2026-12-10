@@ -198,8 +198,8 @@ logic drain_after_reset;
 
 assign success_count = success_cnt_r;
 
-// depth updated to 256, double-check before compiling
-fifo_128w_588d resp2ncp_fifo(
+fifo_588b_256d_sclr resp2ncp_fifo(
+	.sclr(!axi4_mm_rst_n),
 	.data(ncp_fifo_in),  //  fifo_input.datain,  Data input of the memory.The data port is required for all FIFO operation.
 	.wrreq(fifo_enq), //            .wrreq,   wrreq input signal to request for write operation.The wrreq signal is required for all FIFO operation.
 	.rdreq(fifo_deq), //            .rdreq,   rdreq input signal to request for read operation.The rdreq signal is required for all FIFO operation.
@@ -242,8 +242,7 @@ always_ff @(posedge axi4_mm_clk) begin
         success_cnt_r <= '0;
         drain_after_reset <= 1'b1;
     end else begin
-        // This FIFO IP has no clear pin. Discard pre-reset packets before
-        // accepting new responses, including a packet with one half sent.
+        // Resume traffic after the synchronously cleared FIFO reports empty.
         if (empty) drain_after_reset <= 1'b0;
         aw_taken <= !fifo_deq && (aw_taken || aw_fire);
         w_taken <= !fifo_deq && (w_taken || w_fire);
