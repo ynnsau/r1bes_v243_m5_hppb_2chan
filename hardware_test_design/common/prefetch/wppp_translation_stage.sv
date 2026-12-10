@@ -71,7 +71,8 @@ module wppp_translation_stage #(
                 HINT_LOOKUP_REQ,
                 HINT_LOOKUP_WAIT,
                 HINT_CHECK_RANGE,
-                HINT_EMIT
+                HINT_EMIT,
+                HINT_MISS_RESERVE
             } hint_state_t;
 
             logic [80:0] hint_fifo_data;
@@ -127,9 +128,8 @@ module wppp_translation_stage #(
             logic mshr_match;
             logic mshr_free;
             logic [MSHR_WAY_W-1:0] mshr_free_way;
-            logic [MSHR_SETS-1:0] write_set_mask;
-            logic [MSHR_WAYS-1:0] write_way_mask;
-            logic [VPN_WIDTH-1:0] write_vpn;
+            logic [MSHR_SETS-1:0] reserve_set_mask;
+            logic [MSHR_WAYS-1:0] reserve_way_mask;
             logic [MSHR_COUNT_W-1:0] mshr_occupancy;
             logic [MSHR_COUNT_W-1:0] mshr_highwater;
             logic lookup_saw_matching_fill;
@@ -288,11 +288,9 @@ module wppp_translation_stage #(
                 // the read. Fills can retire a way, so use live valid bits
                 // for both match and free selection at miss classification.
                 mshr_match_vec = mshr_tag_match & mshr_valid[mshr_lookup_set];
-                mshr_free_vec = '0;
+                mshr_free_vec = ~mshr_valid[mshr_lookup_set];
                 mshr_free_way = '0;
                 for (int way = 0; way < MSHR_WAYS; way++) begin
-                    mshr_free_vec[way] =
-                        !mshr_valid[mshr_lookup_set][way];
                     if (mshr_free_vec[way]) begin
                         mshr_free_way = MSHR_WAY_W'(way);
                     end
@@ -302,32 +300,47 @@ module wppp_translation_stage #(
             assign mshr_match = |mshr_match_vec;
             assign mshr_free = |mshr_free_vec;
 
-            // Reserve the live slot on admission. Only the miss-table tag write
-            // follows one edge later. The next lookup reads its row after that
-            // edge, including a continuation of the same hint.
+            // Capture the slot and its mapping on the response edge, before
+            // the fragment cursor advances. No other lookup can reserve a way
+            // before this candidate commits. A fill may retire a different way.
             always_ff @(posedge clk) begin
-                write_set_mask <= '0;
-                if (timer_write) begin
-                    write_set_mask <= MSHR_SETS'(1) << mshr_lookup_set;
-                    write_way_mask <= MSHR_WAYS'(1) << mshr_free_way;
-                    write_vpn <= fragment_vpn;
+                if (hint_state == HINT_LOOKUP_WAIT) begin
+                    reserve_set_mask <= MSHR_SETS'(1) << mshr_lookup_set;
+                    allocation_record <= '{set_index: mshr_lookup_set, way: mshr_free_way,
+                                           vpn: fragment_vpn, ppn: translated_page_base[51:12]};
+                end
+            end
+            for (genvar w = 0; w < MSHR_WAYS; w++) begin : RESERVE_WAY
+                // Match the highest-free-way priority of the encoded timer ID.
+                always_ff @(posedge clk) begin
+                    if (hint_state == HINT_LOOKUP_WAIT)
+                        reserve_way_mask[w] <= mshr_free_vec[w] && !(|(mshr_free_vec >> (w + 1)));
                 end
             end
             for (genvar s = 0; s < MSHR_SETS; s++) begin : MSHR_SET
                 for (genvar w = 0; w < MSHR_WAYS; w++) begin : MSHR_WAY
+                    wire reserve_here = mshr_allocate_event && reserve_set_mask[s] && reserve_way_mask[w];
+                    wire retire_here = mshr_release_event &&
+                        due_fill.set_index == MSHR_SET_W'(s) && due_fill.way == MSHR_WAY_W'(w);
                     always_ff @(posedge clk) begin
-                        if (write_set_mask[s] && write_way_mask[w]) begin
-                            mshr_vpn[s][w] <= write_vpn;
-                        end
+                        if (reserve_here)
+                            mshr_vpn[s][w] <= allocation_record.vpn;
+                        if (!rst_n)
+                            mshr_valid[s][w] <= 1'b0;
+                        else if (cache_flush_busy || flush_req_i) begin
+                            if (aux_flush_index == AUX_FLUSH_W'(s * MSHR_WAYS + w))
+                                mshr_valid[s][w] <= 1'b0;
+                        end else if (retire_here)
+                            mshr_valid[s][w] <= 1'b0;
+                        else if (reserve_here)
+                            mshr_valid[s][w] <= 1'b1;
                     end
                 end
             end
 
-            // Keep data and release identity together. Read the next slot one
-            // edge before expiry, leaving a registered VPN at cache arbitration.
-            assign allocation_record = '{set_index: mshr_lookup_set, way: mshr_free_way,
-                                          vpn: fragment_vpn, ppn: translated_page_base[51:12]};
-            assign timer_write = rst_n && !cache_flush_busy && !flush_req_i && mshr_allocate_event;
+            // Timer and live miss-table slot commit together. Prefetch the next
+            // timer slot one edge before expiry to retain allocation + latency.
+            assign timer_write = mshr_allocate_event;
             assign timer_next_ptr = (timer_ptr == TIMER_PTR_W'(TRANSLATION_LATENCY - 1)) ?
                 '0 : timer_ptr + 1'b1;
             if (TRANSLATION_LATENCY == 1) begin : SINGLE_SLOT
@@ -357,18 +370,16 @@ module wppp_translation_stage #(
                 !timer_valid[timer_ptr] || mshr_release_event;
             assign coalesce_event = miss_event &&
                 translation_subtract_valid && (mshr_match || lookup_saw_matching_fill);
-            assign mshr_allocate_event = miss_event &&
-                translation_subtract_valid && !mshr_match && !lookup_saw_matching_fill &&
-                mshr_free && timer_slot_available;
+            assign mshr_allocate_event = (hint_state == HINT_MISS_RESERVE) &&
+                rst_n && !cache_flush_busy && !flush_req_i && timer_slot_available;
             assign mshr_drop_event =
                 miss_event && translation_subtract_valid &&
                 !mshr_match && !lookup_saw_matching_fill && !mshr_free;
             // The wheel has one slot per service cycle.  A collision means
             // finite timer capacity was exhausted; the miss is counted and
             // discarded without allocating an unreachable MSHR entry.
-            assign timer_drop_event = miss_event &&
-                translation_subtract_valid && !mshr_match && !lookup_saw_matching_fill &&
-                mshr_free && !timer_slot_available;
+            assign timer_drop_event = (hint_state == HINT_MISS_RESERVE) &&
+                !timer_slot_available;
 
             assign translated_pa = {cache_rsp_ppn, current_va[11:0]};
             assign translated_last_byte = {cache_rsp_ppn, last_line_in_page, 6'h3f};
@@ -464,11 +475,6 @@ module wppp_translation_stage #(
                     hint_fifo_full_episode_count <= '0;
                     timer_full_episode_count <= '0;
 
-                    for (int set_idx = 0; set_idx < MSHR_SETS; set_idx++) begin
-                        for (int way = 0; way < MSHR_WAYS; way++) begin
-                            mshr_valid[set_idx][way] <= 1'b0;
-                        end
-                    end
                     for (int slot = 0; slot < TRANSLATION_LATENCY; slot++) begin
                         timer_valid[slot] <= 1'b0;
                     end
@@ -508,10 +514,6 @@ module wppp_translation_stage #(
                         // The cache sweep is much longer than these auxiliary
                         // structures.  Clearing one entry per cycle avoids a
                         // high-fanout single-cycle CSR flush path.
-                        if (int'(aux_flush_index) < MSHR_SETS * MSHR_WAYS) begin
-                            mshr_valid[aux_flush_index[7:3]]
-                                      [aux_flush_index[2:0]] <= 1'b0;
-                        end
                         if (int'(aux_flush_index) < TRANSLATION_LATENCY) begin
                             timer_valid[TIMER_PTR_W'(aux_flush_index)] <= 1'b0;
                         end
@@ -585,6 +587,8 @@ module wppp_translation_stage #(
                                 hint_state <= HINT_CHECK_RANGE;
                             end else begin
                                 miss_count <= miss_count + 1'b1;
+                                hint_state <= (remaining_lines == 0) ?
+                                    HINT_IDLE : HINT_LOOKUP_REQ;
                                 if (!translation_subtract_valid) begin
                                     pa_reject_count <= pa_reject_count + 1'b1;
                                 end else if (coalesce_event) begin
@@ -593,12 +597,18 @@ module wppp_translation_stage #(
                                 end else if (mshr_drop_event) begin
                                     mshr_admission_drop_count <=
                                         mshr_admission_drop_count + 1'b1;
-                                end else if (timer_drop_event) begin
-                                    timer_drop_count <= timer_drop_count + 1'b1;
+                                end else begin
+                                    hint_state <= HINT_MISS_RESERVE;
                                 end
-                                hint_state <= (remaining_lines == 0) ?
-                                    HINT_IDLE : HINT_LOOKUP_REQ;
                             end
+                        end
+
+                        // Unique cold misses alone take an extra edge. A flush
+                        // before this edge cancels the still-active hint.
+                        if (hint_state == HINT_MISS_RESERVE) begin
+                            if (timer_drop_event)
+                                timer_drop_count <= timer_drop_count + 1'b1;
+                            hint_state <= (current_count == 0) ? HINT_IDLE : HINT_LOOKUP_REQ;
                         end
 
                         // N+7: qualify the held payload. A ready engine takes
@@ -617,13 +627,11 @@ module wppp_translation_stage #(
                         end
 
                         if (mshr_allocate_event) begin
-                            mshr_valid[mshr_lookup_set][mshr_free_way] <= 1'b1;
                             timer_valid[timer_ptr] <= 1'b1;
                             unique_miss_count <= unique_miss_count + 1'b1;
                         end
 
                         if (mshr_release_event) begin
-                            mshr_valid[due_fill.set_index][due_fill.way] <= 1'b0;
                             // Allocation may reuse the slot being serviced on
                             // this edge. Keep its new timer reachable instead
                             // of clearing it after the allocation above.
