@@ -18,7 +18,7 @@ git apply hardware_test_design/debug/enable_wppp_v3_stall.patch
 git diff -- hardware_test_design/cxltyp2_ed.qsf
 ```
 
-The switch sets `ENABLE_SIGNALTAP ON` and selects the focused file in both `USE_SIGNALTAP_FILE` and `SIGNALTAP_FILE`. Commit the debug inputs, restore the generated IP and follow the regular simulation and compilation handoff for that worktree. Inspect the fit's SignalTap results for the sampling clock, both engine instances and all probes, and check WNS. Hardware capture requires the SOF from that instrumented fit and its matching STP. [SPR5 workflow](../README_LOCAL_MACHINE.md)
+The switch sets `ENABLE_SIGNALTAP ON` and selects the focused file in both `USE_SIGNALTAP_FILE` and `SIGNALTAP_FILE`. Commit the debug inputs, restore the generated IP and follow the regular simulation and compilation handoff for that worktree. Quartus stores the trigger expressions in XML CDATA. After editing them, check the full synthesis log for successful generation of `sld_ela_trigger`. Both `quartus_stp --enable` and quick elaboration passed with the invalid trigger in the first P0 attempt. Inspect the fit's SignalTap results for the sampling clock, both engine instances and all probes, and check WNS. Hardware capture requires the SOF from that instrumented fit and its matching STP. [SPR5 workflow](../README_LOCAL_MACHINE.md)
 
 ## Trigger and interpretation
 
