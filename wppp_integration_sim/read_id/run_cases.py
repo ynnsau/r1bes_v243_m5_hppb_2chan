@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
-GROUPS = ("all", "table", "replay", "cause", "fabric", "soak")
+GROUPS = ("all", "bounded", "table", "replay", "cause", "clear", "fabric", "soak", "long-stream")
 
 # The two words after "pair" describe the fate of ID 874 followed by ID zero.
 CAUSE_TAGS = {
@@ -38,10 +38,10 @@ CAUSE_TAGS = {
 
 def cases(group):
     rows = []
-    if group in ("all", "table"):
+    if group in ("all", "bounded", "table"):
         for gate in range(4):
             rows.append((f"bitmap_{gate}", "read_id_table_tb", f"+GATE={gate}"))
-    if group in ("all", "replay"):
+    if group in ("all", "bounded", "replay"):
         with (HERE / "replay/SOURCES.tsv").open() as file:
             for source in csv.DictReader(file, delimiter="\t"):
                 stem = Path(source["capture"]).stem
@@ -50,16 +50,22 @@ def cases(group):
                     if not trace.is_file():
                         raise FileNotFoundError(trace)
                     rows.append((trace.stem, "read_id_replay_tb", f"+TRACE={trace}"))
-    if group in ("all", "cause"):
+    if group in ("all", "bounded", "cause"):
         for mode, tags in CAUSE_TAGS.items():
             for tag in tags:
                 rows.append((f"{mode}_{tag}", "read_id_cause_tb", f"+MODE={mode}", f"+TAG={tag}"))
+
+    if group in ("all", "bounded", "clear"):
+        for mode in ("drain_then_clear", "live_before_reuse", "live_after_reuse"):
+            for tag in (0, 49, 634, 874, 959, 1023):
+                rows.append((f"{mode}_{tag}", "read_id_clear_tb", f"+MODE={mode}", f"+TAG={tag}"))
 
     def fabric(name, profile, lines=64, total=8192, seed=1, *extra):
         rows.append((name, "read_id_fabric_tb", f"+PROFILE={profile}", f"+LINES={lines}",
                      f"+TOTAL={total}", f"+SEED={seed}", *extra))
 
-    if group in ("all", "fabric"):
+    if group in ("all", "bounded", "fabric"):
+        fabric("stream_sample", "stream", 128, 16384)
         for length in (1, 8, 63, 64, 65, 127, 128):
             fabric(f"fragment_{length}", "fast", length)
         for profile in ("all_ids", "aw_stall", "w_stall", "aw_w_stall", "pause", "owners", "errors", "reset"):
@@ -68,9 +74,11 @@ def cases(group):
             fabric(f"late_{first}_{second}", "delayed", 1, 4096, 3, f"+TAG0={first}", f"+TAG1={second}")
         for seed in range(1, 13):
             fabric(f"random_{seed}", "random", 128, 8192, seed)
-    if group in ("all", "soak"):
+    if group in ("all", "bounded", "soak"):
         for seed in (17, 41, 73, 101):
             fabric(f"soak_{seed}", "random", 128, 262144, seed)
+    if group in ("all", "long-stream"):
+        fabric("stream_24m", "stream", 128, 12 * 1024 * 1024)
     return rows
 
 

@@ -43,6 +43,20 @@ module read_id_table_tb;
                 edge_check(1,0,gate[1],gate[0],a,b);
             end
         end
+        // Give each indexed update every possible previous value at both touched
+        // entries. This also exercises set-only on a clear bit and clear-only on a set bit.
+        for (int i=0;i<1024;i++) begin
+            b=(i+511)%1024;
+            for (int prior=0;prior<4;prior++) begin
+                edge_check(1,0,prior[1],!prior[1],i,i);
+                edge_check(1,0,prior[0],!prior[0],b,b);
+                edge_check(1,0,gate[1],gate[0],i,b);
+            end
+            for (int prior=0;prior<2;prior++) begin
+                edge_check(1,0,prior[0],!prior[0],i,i);
+                edge_check(1,0,gate[1],gate[0],i,i);
+            end
+        end
         for (int controls=0;controls<4;controls++)
             for (int i=0;i<1024;i++) begin
                 edge_check(1,0,1,0,i,i);

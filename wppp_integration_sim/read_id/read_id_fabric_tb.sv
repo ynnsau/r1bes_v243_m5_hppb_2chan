@@ -2,7 +2,8 @@
 
 // The two ports use separate endpoint models, address spaces, owner tags and random streams.
 module read_id_fabric_port #(parameter int PORT=0)(input bit clk, output bit done);
-    localparam logic [63:0] BASE = 64'h82_0000_0000 + PORT * 64'h1000_0000;
+    localparam int LINES_PER_PORT = 1 << 23;
+    localparam logic [63:0] BASE = 64'h82_0000_0000 + PORT * 64'h2000_0000;
     axi_ports wp(), hp(), ctl(), inner(), extbus();
     bit rst_n, enabled, abort_input, hint_valid, flush_id_table;
     logic [63:0] hint_address, successes, aborts;
@@ -11,7 +12,7 @@ module read_id_fabric_port #(parameter int PORT=0)(input bit clk, output bit don
     wppprefetch_rw_pipeline_v2 dut(
         .axi4_mm_clk(clk),.axi4_mm_rst_n(rst_n),.wppp_axi_r_ch(wp.ar_req),.wppp_axi_w_ch(wp.aw_req),
         .csr_aruser('0),.csr_awuser('0),.start_address_i(BASE),.enable_prefetch_i(enabled),
-        .address_lower_i('0),.address_upper_i(34'h10000000),.enqueue_valid_i(hint_valid),
+        .address_lower_i('0),.address_upper_i(34'h20000000),.enqueue_valid_i(hint_valid),
         .enqueue_address_i(hint_address),.enqueue_num_of_cl_i(hint_length),
         .clst_d1_tvalid('0),.clst_d1_tdata('0),.csr_flush_lut(flush_id_table),.addr_seen('0),
         .abort_op(abort_input),.frvalid('1),.frdata('1),.hint_fifo_ready(hint_ready),
@@ -33,11 +34,12 @@ module read_id_fabric_port #(parameter int PORT=0)(input bit clk, output bit don
         x=state^(state<<13); x=x^(x>>17); return x^(x<<5);
     endfunction
     function automatic logic [63:0] address(input int seq);
-        return BASE + 64*seq;
+        return BASE + 64*(seq % LINES_PER_PORT);
     endfunction
     function automatic logic [511:0] line(input int seq);
         logic [511:0] value;
-        for (int i=0;i<8;i++) value[64*i+:64]=address(seq)^(64'h9e3779b97f4a7c15*(i+1));
+        for (int i=0;i<8;i++) value[64*i+:64]=address(seq)^(64'h9e3779b97f4a7c15*(i+1))^
+                                                (64'hdbe6d5d5fe4cce2f*(seq/LINES_PER_PORT));
         return value;
     endfunction
     task automatic check(input logic ok,input string message);
@@ -45,7 +47,7 @@ module read_id_fabric_port #(parameter int PORT=0)(input bit clk, output bit don
                               PORT,profile,seed,cycle,reads,returns,message);
     endtask
 
-    typedef struct packed {logic [11:0] id; int seq;} request_t;
+    typedef struct packed {logic [11:0] id; int seq; int earliest_return;} request_t;
     request_t pending[$], current_r, held;
     bit presenting_r, holding, delay_done, released, pause_done, reset_done;
     bit [1023:0] external_live;
@@ -110,12 +112,16 @@ module read_id_fabric_port #(parameter int PORT=0)(input bit clk, output bit don
             end else consecutive_r_wait=0;
             if (ar_fire) begin
                 accepted.id=extbus.arid;
+                // The first isolated SPR4 responses arrived about 80 clocks after AR.
+                accepted.earliest_return=cycle+80;
                 if (wp_ar) begin
                     check(reads<issued_lines && extbus.araddr===address(reads) &&
                           extbus.arid===12'(reads%1024),"wrong/extra AR or ID at wrap");
                     check(!external_live[extbus.arid[9:0]],"reallocated outstanding ID");
                     external_live[extbus.arid[9:0]]=1; live_count++;
                     accepted.seq=reads++;
+                    if (profile=="stream" && PORT==0 && (reads%1048576)==0)
+                        $display("STREAM_PROGRESS port=0 accepted_AR=%0d R=%0d W=%0d",reads,returns,w);
                     if (profile=="delayed" && accepted.seq==delayed_tag && !delay_done) begin
                         held=accepted; holding=1;
                     end else pending.push_back(accepted);
@@ -182,6 +188,11 @@ module read_id_fabric_port #(parameter int PORT=0)(input bit clk, output bit don
             extbus.arready=1; extbus.awready=1; extbus.wready=1;
         end
 
+        if (profile=="stream") begin
+            extbus.arready=1;
+            extbus.awready=(cycle%257!=0);
+            extbus.wready=(cycle%263!=0);
+        end
         if (profile=="aw_stall" && !released) extbus.awready=0;
         if (profile=="w_stall" && !released) extbus.wready=0;
         if (profile=="aw_w_stall" && !released) begin extbus.awready=0; extbus.wready=0; end
@@ -198,9 +209,12 @@ module read_id_fabric_port #(parameter int PORT=0)(input bit clk, output bit don
         end
         allow_r = profile=="fast" || prng[12:10]!=0;
         if (profile=="all_ids" && reads<1024) allow_r=0;
+        if (profile=="stream") allow_r=pending.size()>0 && pending[0].earliest_return<=cycle && cycle%128!=0;
         if (!presenting_r && pending.size() && allow_r) begin
             pick=0;
-            if (profile!="fast" && prng[16:14]!=0) pick=prng[31:17]%pending.size();
+            if (profile=="stream") begin
+                if (pending.size()>1 && pending[1].earliest_return<=cycle && cycle%19==0) pick=1;
+            end else if (profile!="fast" && prng[16:14]!=0) pick=prng[31:17]%pending.size();
             if (pick) reordered++;
             current_r=pending[pick]; pending.delete(pick); presenting_r=1;
             extbus.rid=current_r.id; extbus.rdata=line(current_r.seq); extbus.rresp=2'b00;
@@ -224,6 +238,11 @@ module read_id_fabric_port #(parameter int PORT=0)(input bit clk, output bit don
         check((simultaneous>0 || (profile=="fast" && line_count==1)) && (profile=="fast" || reordered>0),"overlap / reordering coverage");
         if (profile=="delayed") check(delay_done && recovery_at==1024+delayed_tag,"late response coverage");
         if (profile=="all_ids") check(max_live==1024,"failed to exercise all IDs occupied");
+        if (profile=="stream") begin
+            check(line_count==128 && max_live>=64 && reordered>0,"sustained-stream coverage");
+            check(address(0)==address(LINES_PER_PORT) && line(0)!=line(LINES_PER_PORT),
+                  "arena reuse must distinguish old and new data");
+        end
         if (profile=="aw_stall" || profile=="w_stall" || profile=="aw_w_stall")
             check(high_water_stops && max_fifo>=252 && max_r_wait>=128,"FIFO headroom boundary coverage");
         if (profile=="pause") check(paused_offers && pause_reads && pause_done,"pause during AR and R coverage");

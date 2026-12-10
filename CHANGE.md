@@ -6,7 +6,7 @@ in the relevant simulation README.
 
 ## 2026-12-10
 
-Added an opt-in read-ID diagnostic covering sustained two-port traffic, exhaustive table updates, replay of the SPR4 SignalTap windows and controlled reproduction of the stream stall. The address and payload checks also cover a late reply after a live table clear and ID reuse. [Read-ID simulation](wppp_integration_sim/read_id/README.md)
+Added an opt-in read-ID diagnostic covering sustained two-port traffic, exhaustive table updates, replay of the SPR4 SignalTap windows and controlled reproduction of the stream stall. The external write scoreboard covers a late reply after a live table clear and ID reuse. A sustained 128-line profile drives 25,165,824 reads through both engines in one run. [Read-ID simulation](wppp_integration_sim/read_id/README.md)
 
 ## 2026-12-09
 
