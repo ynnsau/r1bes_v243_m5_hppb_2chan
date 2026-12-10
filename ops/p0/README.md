@@ -1,6 +1,8 @@
 # WPPP compilation on P0
 
-Run simulation on SPR5 under Slurm. After the simulation passes and the design commit is pushed, the SPR5 controller can hand the same inputs to P0 at `/home/yans3/Documents/wppp_p0`. P0 runs Quartus in a detached user service that survives SSH disconnects. The two hosts can run different patch releases of Quartus. The deployed P0 tool is Quartus Prime Pro 25.3.1 Build 100. Record the tool version from the Quartus log when comparing fits with SPR5.
+Run new WPPP simulations on P0 by default. From a prepared checkout, use `python3 tools/run_p0_sim.py validate --jobs 4` for the release gate and `python3 tools/run_p0_sim.py read-id --group bounded` for read-ID diagnostics. The wrapper selects P0's licensed Questa Starter Edition, holds the WPPP/Remap simulation lock and pins the job to CPUs 0–15. [WPPP simulation guide](https://github.com/ynnsau/r1bes_v243_m5_hppb_2chan/blob/bae78d4ca4054ec9f3a7f9e85dc30c13d7976645/wppp_integration_sim/read_id/README.md)
+
+After the simulation passes and the design commit is pushed, the SPR5 controller can hand the same inputs to P0 at `/home/yans3/Documents/wppp_p0`. P0 runs Quartus in a detached user service that survives SSH disconnects. The two hosts can run different patch releases of Quartus. The deployed P0 tool is Quartus Prime Pro 25.3.1 Build 100. Record the tool version from the Quartus log when comparing fits with SPR5.
 
 ## Submit a fit from SPR5
 
