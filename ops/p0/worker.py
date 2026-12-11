@@ -7,8 +7,10 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
+import time
 from zoneinfo import ZoneInfo
 
 ROOT = Path("/home/yans3/Documents/wppp_p0")
@@ -83,6 +85,10 @@ def submit(directory, slot, mode, notify, seed=None):
         raise ValueError("a placement seed must be positive and requires a full fit")
     if not (directory / "sources.submitted.json").is_file():
         raise ValueError("stage and verify the simulation receipt before submitting")
+    if (directory / "resume.json").is_file():
+        origin = read(directory / "resume.json")
+        if (mode, slot, seed) != ("full", origin["slot"], origin["seed"]):
+            raise ValueError("a post-fit continuation must use the original slot and placement seed")
     ready(slot)
     unit = "wppp-" + directory.name + ".service"
     with (directory / "dispatch.json").open("x") as receipt:
@@ -158,6 +164,81 @@ def check_fitter_seed(directory, seed):
         raise RuntimeError(f"Quartus read placement seed {effective}, expected {seed}. See {log}")
 
 
+def prepare_postfit(directory, parent_id):
+    if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}", parent_id):
+        raise ValueError("invalid parent run ID")
+    parent = ROOT / "runs" / parent_id
+    dispatch = read(parent / "dispatch.json")
+    fit = parent / "source/hardware_test_design/output_files/cxltyp2_ed.fit.summary"
+    if (dispatch["mode"] != "full" or read(parent / "job_result.json")["status"] != "compile_fail"
+            or read(parent / "source_audit.json")["status"] != "pass"
+            or not re.search(r"^Fitter Status\s*:\s*Successful\b", fit.read_text(), re.M)):
+        raise ValueError("expected a failed full run with successful fitting and a passing source audit")
+    directory.mkdir(mode=0o700)
+    (directory / "source").symlink_to((parent / "source").resolve(), target_is_directory=True)
+    for name in ("validation.json", "sources.submitted.json"):
+        shutil.copy2(parent / name, directory / name)
+    save(directory / "design.json", commit=read(parent / "design.json")["commit"], staged_at=now())
+    save(directory / "resume.json", parent_run=parent_id, slot=dispatch["slot"], seed=dispatch.get("seed"))
+    print(f"Post-fit continuation staged from {parent_id} in {directory}", flush=True)
+
+
+def resume_postfit(directory, manifest):
+    import run_quartus as compiler
+    from workflow_guard import quartus_lock, require_same, source_manifest, utc_now, validate_receipt
+
+    origin = read(directory / "resume.json")
+    parent = ROOT / "runs" / origin["parent_run"]
+    repo = (directory / "source").resolve()
+    if repo != (parent / "source").resolve() or (origin["slot"], origin["seed"]) != (manifest["slot"], manifest["seed"]):
+        raise ValueError("post-fit checkout, slot or placement seed differs from the parent run")
+    project = repo / "hardware_test_design"
+    args = compiler.parse_args(["--mode", "full", "--project-dir", str(project),
+                                "--log-dir", str(directory / "full"), "--notify", "0",
+                                "--min-wns", str(manifest["min_wns_ns"])])
+    quartus_sh = shutil.which("quartus_sh")
+    if quartus_sh is None:
+        raise RuntimeError("quartus_sh is missing from the P0 tool environment")
+    command = [quartus_sh, *compiler.command_for(args)[1:], "-resume"]
+    reports = compiler.report_paths(project, args.revision, args.mode)
+    audit = dict(status="fail", started_at=utc_now(), token=manifest["token"])
+    rc = 1
+    try:
+        with quartus_lock(repo, manifest["token"]):
+            submitted = read(directory / "sources.submitted.json")
+            before = source_manifest(repo)
+            save(directory / "sources.started.json", **before)
+            require_same(submitted, before, "Post-fit start")
+            validate_receipt(read(directory / "validation.json"), before)
+            audit["start"] = "pass"
+            preview = subprocess.run([*command, "-print_only"], cwd=project, stdout=subprocess.PIPE,
+                                     stderr=subprocess.STDOUT, text=True, timeout=90)
+            (directory / "resume-plan.log").write_text(preview.stdout)
+            tasks = re.findall(r"^Info: Run task: (.+)$", preview.stdout, re.M)
+            if preview.returncode or tasks != ["Timing Analysis (Signoff)", "Assembler (Generate programming files)"]:
+                raise RuntimeError(f"Expected timing signoff and assembly in the saved Quartus plan, got {tasks}")
+            version = compiler.tool_version(command[0])
+            plan = dict(schema_version=1, mode=args.mode, command=command, quartus_version=version,
+                        parent_run=origin["parent_run"], project_dir=str(project), project=args.project,
+                        revision=args.revision, clock_name=args.clock_name, min_wns_ns=args.min_wns,
+                        required_reports={k: str(v) for k, v in reports.items()}, resume_tasks=tasks)
+            print(f"Resuming {origin['parent_run']}: {', '.join(tasks)}", flush=True)
+            try:
+                rc = compiler.execute_run(args, project, command, reports, repo, version, plan)
+            finally:
+                after = source_manifest(repo)
+                save(directory / "sources.finished.json", **after)
+                require_same(submitted, after, "Post-fit completion")
+            audit.update(status="pass", finish="pass")
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
+        audit["reason"] = str(exc)
+        print(f"Post-fit continuation failed: {exc}", flush=True)
+        rc = rc or 1
+    finally:
+        save(directory / "source_audit.json", **audit, completed_at=utc_now())
+    return rc
+
+
 def work(directory, slot):
     flow = flow_module()
     dispatch = read(directory / "dispatch.json")
@@ -184,7 +265,6 @@ def work(directory, slot):
         repo = directory / "source"
         from spr5_compile_result import execute, finish
         from submit_spr5_compile import make_manifest
-        import time
         target = "quartus-full" if dispatch["mode"] == "full" else "quartus-quick"
         manifest = make_manifest(repo, directory, [target, "MIN_WNS=-0.799", "WORKFLOW_NOTIFY=0"])
         manifest.update(validation_receipt=str(directory / "validation.json"),
@@ -192,8 +272,11 @@ def work(directory, slot):
         save(directory / "manifest.json", **manifest)
         # The design's existing runner owns source audits, report freshness and the timing gate.
         started = time.time_ns()
-        ping(directory, "compile-start", "running", f"{target} started in {slot}.")
-        rc = execute(manifest)
+        recovery = (directory / "resume.json").is_file()
+        message = (f"Resuming fitted seed {seed} in {slot} for timing signoff and assembly."
+                   if recovery else f"{target} started in {slot}.")
+        ping(directory, "compile-start", "running", message)
+        rc = resume_postfit(directory, manifest) if recovery else execute(manifest)
         return finish(manifest, started, rc)
 
 
@@ -226,11 +309,13 @@ def main():
     os.umask(0o022)
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="action", required=True)
-    for action in ("init", "verify", "submit", "launch", "work", "status"):
+    for action in ("init", "postfit", "verify", "submit", "launch", "work", "status"):
         cmd = sub.add_parser(action)
         cmd.add_argument("run_id")
         if action == "init":
             cmd.add_argument("commit")
+        if action == "postfit":
+            cmd.add_argument("parent_run")
         if action in ("submit", "work"):
             cmd.add_argument("slot", choices=SLOTS)
         if action == "submit":
@@ -243,6 +328,8 @@ def main():
     directory = ROOT / "runs" / args.run_id
     if args.action == "init":
         init(directory, args.commit)
+    elif args.action == "postfit":
+        prepare_postfit(directory, args.parent_run)
     elif args.action == "verify":
         print("Verified", verify(directory, staging=True), directory)
     elif args.action == "submit":

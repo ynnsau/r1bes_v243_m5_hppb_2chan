@@ -51,12 +51,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="action", required=True)
     sub.add_parser("report", help="read the P0 dashboard summary for all dispatched runs")
-    for action in ("stage", "submit", "status", "collect"):
+    for action in ("stage", "postfit", "submit", "status", "collect"):
         cmd = sub.add_parser(action)
         cmd.add_argument("run_id")
         if action == "stage":
             cmd.add_argument("--repo", type=Path, required=True)
             cmd.add_argument("--receipt", type=Path)
+        elif action == "postfit":
+            cmd.add_argument("--from-run", required=True, help="original run with a successful fitted database")
         elif action == "submit":
             cmd.add_argument("--slot", choices=("v2","v3"), required=True)
             cmd.add_argument("--mode", choices=("quick","full"), default="full")
@@ -75,6 +77,8 @@ def main():
         repo = args.repo.resolve()
         sys.path.insert(0, str(repo / "tools"))
         stage(args.run_id, repo, args.receipt or repo / "logs/validation/latest.json")
+    elif args.action == "postfit":
+        remote("postfit", args.run_id, args.from_run)
     elif args.action == "submit":
         options = ["--quiet"] if args.quiet else []
         if args.seed is not None:
@@ -83,7 +87,7 @@ def main():
     elif args.action == "collect":
         dest = args.dest / args.run_id
         dest.mkdir(parents=True, exist_ok=True)
-        subprocess.run([*RSYNC, "--exclude=/source/", f"{HOST}:{ROOT}/runs/{args.run_id}/",
+        subprocess.run([*RSYNC, "--exclude=/source", f"{HOST}:{ROOT}/runs/{args.run_id}/",
                         str(dest) + "/"], check=True)
         print(dest.resolve())
     else:

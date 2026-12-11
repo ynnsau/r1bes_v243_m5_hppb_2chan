@@ -44,6 +44,15 @@ On P0, the live directory is `/home/yans3/Documents/wppp_p0/runs/<run_id>/`. Col
 
 After a disconnect, inspect `status` using the same ID. A completed systemd unit normally shows `inactive`. Read `job_result.status` for the outcome. If a staged or dispatched attempt is interrupted, preserve its directory. Check its unit and any `dispatch_error.json` before starting another attempt under a fresh ID.
 
+When the fitter succeeded and the license failed at timing signoff, stage a continuation under a fresh run ID. Use the parent's slot and effective placement seed for submission.
+
+```bash
+"$handoff" postfit "$new_run_id" --from-run "$parent_run_id"
+"$handoff" submit "$new_run_id" --slot "$parent_slot" --seed "$parent_seed"
+```
+
+The new run uses the parent's fitted database in its original project directory. It records separate results, start and terminal pings, and a new dashboard entry. The worker rechecks the validated inputs, license and seed, then runs Quartus with `-resume -print_only`. When the remaining tasks are timing signoff and assembly, it executes `-resume` and applies the usual fresh-report and WNS checks. The parent attempt's archived reports and failure receipt retain their original contents.
+
 ## Publish a WPPP bitstream
 
 1. Select the **run ID and slot**. In the P0 run directory, confirm the source commit in `design.json`, the effective seed in `fitter-seed.json`, simulation in `validation.json`, and the timing result in `full/result.json`. The assembler report in `full/reports/fresh/cxltyp2_ed.asm.rpt` identifies the fitted SOF. The run's QSF identifies the associated SignalTap file with `USE_SIGNALTAP_FILE`.
