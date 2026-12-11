@@ -25,7 +25,7 @@ completed outcomes belong in `CHANGE.md`.
 | [`WPPP-ATC-RAM-013`](#wppp-atc-ram-013-replacement-pointers-expand-into-registers) | Inference corrected | FPGA area/timing | Isolated Quartus 25.3 synthesis comparison |
 | [HPPB migration FIFO credits](wppp_integration_sim/axi_contention/README.md) | Fixed, simulation verified | Migration completion and data | 256-slot boundary, concurrent migration and cacheline pushes, delayed replies and reset |
 | [Shared AXI address and response backpressure](wppp_integration_sim/axi_contention/README.md#current-behavior) | Fixed, simulation verified | Protocol | Contended AR/AW hold their owner. Stalled R/B reach the tagged client exactly once. |
-| [CXL read-response RAM overwrite](#cxl-read-response-ram-overwrite) | Fixed in RTL and simulation, board validation pending | Missing replies and stalled push engine | `RUN_MUX_CXL_READ_CREDITS`, `RUN_INT_ATC_CREDIT_PRESSURE` |
+| [CXL read-response RAM overwrite](#cxl-read-response-ram-overwrite) | Fixed in RTL, reproduced in simulation and retested on SPR4 seed 2 | Missing replies and stalled push engine | `RUN_MUX_CXL_READ_CREDITS`, `RUN_INT_ATC_CREDIT_PRESSURE` |
 
 ## CXL read-response RAM overwrite
 
@@ -38,6 +38,10 @@ Each physical CXL port now admits at most 480 unanswered single-beat reads
 across WPPP, HPPB and address-list traffic. Only an accepted AXI response
 releases a reservation during normal operation. The fitted-FIFO simulation
 checks the cacheline payload and ID end to end under sustained write stalls.
+
+SPR4 replayed the former 8,192-line port-1 failure to completion on `b7adf4d`.
+Both ports accepted fresh work and drained after two long checksum-checked
+stream sums. [Per-port evidence and fit identity](docs/wppp_shared480_spr4.md)
 
 ## WPPP-AR-DEQUEUE-001: Final Hint Can Dequeue Before AR Handshake
 

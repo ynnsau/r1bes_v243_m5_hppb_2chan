@@ -9,18 +9,15 @@ and compilation, without board programming or publication.
 
 ## 1. Select an Isolated Checkout
 
-The maintained checkout is:
-
-```text
-/research/yans3/gitdoc/r1bes_v243_m5_hppb_2chan
-```
-
-The source and workflow are tracked on `codex/wppp-atc-ready`. For another local
+The repository is `/research/yans3/gitdoc/r1bes_v243_m5_hppb_2chan`.
+The 480-credit branch, `codex/wppp-v2-read-credits`, is checked out at
+`/research/yans3/gitdoc/m5_wppp_compile_runs/worktrees/p0_v2_read_credits`.
+Use the [P0 simulation and SPR5 fit runbook](WORKFLOW_LOCAL_SPR5.md) for this branch. For another local
 checkout, use a new path and branch; do not reuse a worktree with an active
 simulation, IP generation, or compile:
 
 ```bash
-git worktree add -b my-atc-change /research/yans3/gitdoc/wppp_my_change codex/wppp-atc-ready
+git worktree add -b my-atc-change /research/yans3/gitdoc/wppp_my_change origin/codex/wppp-v2-read-credits
 cd /research/yans3/gitdoc/wppp_my_change
 git status --short
 git log -1 --oneline
@@ -65,7 +62,7 @@ make quartus-preflight
 Generation may take time and create gigabytes of local collateral. Evidence
 is retained under `logs/ip_prepare_<UTC>_<pid>/` (`plan.json`, `before.json`,
 `generation.log`, `after.json`, and `result.json`). Its result
-must be followed by a successful inventory check: all 29 project IP/QIP
+must be followed by a successful inventory check: all 31 project IP/QIP
 assignments and their referenced files must be ready. `quartus-preflight`
 checks tools, compile plans, and that inventory; it does not compile.
 
@@ -104,6 +101,9 @@ Simulation is silent through the Slurm wrapper. Notification failure cannot
 change the hardware result; see recovery below.
 
 ## 4. Run the Complete Simulation Gate
+
+Use P0 with up to 32 case workers when available. To run the same maintained
+gate on SPR5, use the command below. [P0 slot and source receipt](WORKFLOW_LOCAL_SPR5.md#validate-the-exact-inputs)
 
 ```bash
 tools/run_spr5.sh simulation sim-validate
@@ -144,7 +144,7 @@ After the complete simulation gate succeeds:
 ```bash
 tools/run_spr5.sh compile quartus-quick
 # For implementation and timing evidence:
-tools/run_spr5.sh compile quartus-full MIN_WNS=0
+tools/run_spr5.sh compile quartus-full MIN_WNS=-0.799
 ```
 
 Compilation uses `sbatch`, Quartus 25.3, 20 CPUs, and 60 GB on SPR5. Submission
@@ -159,7 +159,9 @@ checks the validation receipt and source identity and reserves the worktree;
 use another checkout for further changes. A successful submission means queued,
 not compiled. A quick pass proves elaboration only. Full compile additionally
 requires a successful fresh flow and the selected timing gate, which defaults
-to `coreclkout_hip` setup WNS >= 0 ns.
+to `coreclkout_hip` setup WNS >= 0 ns. The explicit −0.799 ns setting above
+implements the current project handoff target. Use one seeded submission per
+private worktree. [Three-seed example](WORKFLOW_LOCAL_SPR5.md#submit-three-placement-seeds)
 
 ## 6. Inspect Status on Request
 
@@ -209,7 +211,7 @@ not just the selected clock gate.
 | Job is running, no final JSON | This is normal. Inspect current logs only when status is requested, then hand back. |
 | Job vanished, no terminal JSON | Check scheduler-query success and Slurm logs. Cancellation, timeout, node failure, or a killed finalizer may leave incomplete artifacts. Record outcome as unknown/incomplete, never PASS; preserve the directory before retry. |
 | Terminal `compile_fail` | Read its first meaningful error and nested result. Resolve setup/IP/tool errors or RTL errors, then apply the rerun rules in [WORKFLOW.md](WORKFLOW.md). |
-| Terminal `timing_fail` | Inspect archived STA reports and the actual WNS. Keep the 0 ns gate; improve the design or explicitly review a different target before another build. |
+| Terminal `timing_fail` | Inspect archived STA reports and the actual WNS. Record the submitted minimum and actual WNS. Document any separate board-release decision. |
 | Source mismatch or worktree already reserved | Preserve the audit. Wait for the owning job or choose an isolated worktree. Validate changed inputs again. Never remove a reservation merely because a job is slow. |
 | Ping missing or delivery error | Read terminal JSON and Slurm logs. A notification outage does not justify rerunning Quartus. Check the private environment/transport separately; use a dry run before any deliberate manual ping. |
 

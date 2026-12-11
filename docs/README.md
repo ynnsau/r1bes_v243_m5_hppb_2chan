@@ -24,6 +24,9 @@ competing sources of truth.
   stable WPPP module contracts, assumptions, and active-versus-legacy map.
 - [`WPPP_ATC_CSR.md`](WPPP_ATC_CSR.md): software-visible WPPP translation-cache
   controls, status, counters, CDC semantics, and programming sequence.
+- The [testing and compilation runbook](../WORKFLOW_LOCAL_SPR5.md) covers the P0 simulation slot, exact-input receipt, independent SPR5 seeds and publishing.
+- The [SPR5 compile-run index](spr5_compile_runs.md) lists report paths, the WPPP dashboard and the local time estimator.
+- The [480-credit SPR4 result](wppp_shared480_spr4.md) connects the fitted image to the checksum, progress and per-port tests.
 - The [response FIFO capture guide](wppp_response_fifo_signaltap.md) covers the
   two-port stream-sum probe and its three trigger presets.
 - [`../tools/README.md`](../tools/README.md): deterministic compile and ping

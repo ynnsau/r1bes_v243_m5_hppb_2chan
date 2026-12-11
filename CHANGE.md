@@ -14,6 +14,12 @@ With the RTL fix, a replay of the same SPR4 readiness pattern delivered all
 and [host hint pressure](wppp_integration_sim/README.md) tests are part of the
 maintained simulation gate.
 
+SPR5 fit seeds 1, 2 and 3 reached −0.903, −0.872 and −1.091 ns core setup WNS.
+Seed 2 was published under the approved shortfall-under-1-ns criterion.
+On SPR4 the former failing burst completed, both long stream sums matched
+their references and both engines drained. [Fit and board validation](docs/wppp_shared480_spr4.md) ·
+[Updated test and compile workflow](WORKFLOW_LOCAL_SPR5.md)
+
 ## 2026-12-09
 
 The v3 engine now retires out-of-range remainders, counts matched read errors,
@@ -56,7 +62,7 @@ On the AXI-fixed six-cycle design, a miss reserves its way immediately and write
 
 HPPB now reserves a FIFO slot for each accepted read until its line is dequeued for writing. The nested muxes hold stalled AR/AW grants and send R/B backpressure from the tagged leaf. In the original contention workload, all 320 HPPB lines and all 240 WPPP pushes completed with their expected data. The single-beat port keeps its existing fixed priority for fresh grants.
 
-SPR5 job 410553 passed the full simulation gate with 49 functional cases, one known range-head XFAIL and 64 workflow-tool tests. All 19 WPPP/HPPB cases passed, including the seven former failures and nine new cases. In separate source copies, job 410552 restored six faults individually and verified that each triggered the corresponding assertion. [Validation receipt](logs/validation/20261207T030515Z_2312568/validation.json) · [Fault checks](logs/axi_fault_injection_410552/checks.json) · [Test catalog](wppp_integration_sim/axi_contention/README.md)
+SPR5 job 410553 passed the full simulation gate with 49 functional cases, one known range-head XFAIL and 64 workflow-tool tests. All 19 WPPP/HPPB cases passed, including the seven former failures and nine new cases. In separate source copies, job 410552 restored six faults individually and verified that each triggered the corresponding assertion. [Validation receipt](/research/yans3/gitdoc/wppp_hppb_axi_repro/logs/validation/20261207T030515Z_2312568/validation.json) · [Fault checks](/research/yans3/gitdoc/wppp_hppb_axi_repro/logs/axi_fault_injection_410552/checks.json) · [Test catalog](wppp_integration_sim/axi_contention/README.md)
 
 ### Concurrent WPPP and HPPB simulation
 

@@ -31,3 +31,16 @@ python3 tools/make_response_probe.py engine_stop /tmp/wppp_engine_stop.stp
 | Writer pressure | `ncp_inst\|curr_fifo_size`, writer FIFO `full_dff`, external AW/W handshakes | Shows the queued writes when WPPP withholds RREADY. |
 
 The pressure trigger is independent of ID. IDs 614 and 621 came from separate hardware failures. An event older than the circular window needs a fresh acquisition. The engine regression exercises allocation of 1,024 IDs, interrupted and sustained waits, release of the blocked ID, and an unmatched return after a flush.
+
+## Check recovery on the 480-credit image
+
+Run the checked 128-line stream and arm `engine_stop`. A busy-ID trigger
+identifies a wait. Check whether a subsequent R handshake releases that ID
+and the next AR transfer reuses it. On SPR4 seed 2, port 0 waited for ID 641
+at sample 897, accepted the reply at 931 and issued ID 641 again at 932.
+For per-port verification, replay the isolated port-1 8,192-line request,
+then run exact-count bursts on each port and on both together. Capture both
+engines after drain with push still enabled and no new hints. Check the two
+FIFO occupancies, read issue state and pending AW/W signals. The archived
+captures include a full 1,024-clock idle observation and the original burst
+replay. [SPR4 evidence](wppp_shared480_spr4.md) · [Host procedure](https://github.com/MeanPaper/fpga_cacheline_push/blob/wppp-v3/docs/WPPP_SPR4.md)

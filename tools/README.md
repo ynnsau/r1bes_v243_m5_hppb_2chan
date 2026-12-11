@@ -11,7 +11,7 @@ procedure and [WORKFLOW.md](../WORKFLOW.md) for acceptance criteria.
 tools/run_spr5.sh simulation sim-validate
 tools/run_spr5.sh simulation sim-atc-directed
 tools/run_spr5.sh compile quartus-quick
-tools/run_spr5.sh compile quartus-full MIN_WNS=0
+tools/run_spr5.sh compile quartus-full MIN_WNS=-0.799
 tools/run_spr5.sh compile-status
 ```
 
@@ -25,7 +25,9 @@ out its license here. `QUESTA=...` remains a Make override.
 Compilation submits `sbatch` with 20 CPUs/60 GB and Quartus 25.3, then prints
 the job and artifact paths and returns immediately. Arguments are individual
 make arguments, without shell evaluation. The default full-compile gate is
-`coreclkout_hip` setup WNS >= 0 ns. Read-only preflight runs directly with
+`coreclkout_hip` setup WNS >= 0 ns. The explicit −0.799 ns threshold above
+implements the current project handoff target of better than −0.800 ns.
+[Parallel P0 validation and SPR5 seed handoff](../WORKFLOW_LOCAL_SPR5.md) Read-only preflight runs directly with
 `make quartus-preflight` after loading Quartus 25.3; it is not a standalone
 batch-compile target.
 

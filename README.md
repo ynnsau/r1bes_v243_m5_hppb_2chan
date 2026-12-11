@@ -54,11 +54,14 @@ integration. (The WPPP-generated NCP path has its own AW-then-W behavior.)
 
 ## Quick Start
 
-Start with the ordered [SPR5 setup and operations runbook](README_LOCAL_MACHINE.md)
-for a fresh checkout, project-IP generation, and recovery. This variant’s
-branch is `codex/wppp-1g-2bank-c6`; source and workflow tools are in this checkout.
-On SPR5, simulation runs under Slurm with the licensed FPGA Edition simulator
-supplied by Quartus 26.1:
+The board-tested 480-credit variant is on `codex/wppp-v2-read-credits`.
+Use P0 for parallel simulation and SPR5 for full Quartus fits. The project
+handoff covers the content-matched simulation receipt, placement seeds and
+SPR4 validation. [Testing and compilation](WORKFLOW_LOCAL_SPR5.md) ·
+[Fresh checkout and IP setup](README_LOCAL_MACHINE.md)
+
+On SPR5 the simulation fallback runs under Slurm with the licensed FPGA Edition
+simulator supplied by Quartus 26.1:
 
 ```bash
 tools/run_spr5.sh simulation sim-smoke
@@ -84,12 +87,12 @@ make quartus-preflight
 # Requires a matching successful sim-validate receipt:
 tools/run_spr5.sh compile quartus-quick
 # Long run, when full implementation and timing evidence are required:
-tools/run_spr5.sh compile quartus-full MIN_WNS=0
+tools/run_spr5.sh compile quartus-full MIN_WNS=-0.799
 ```
 
 Generated IP is local build collateral. On a fresh checkout, use
 `make quartus-ip-check` and `python3 tools/prepare_ip.py --plan` to inventory
-and plan project-matched recovery; the runbook gives the Slurm generation step. The current project has 29 IP assignments. The SPR5
+and plan project-matched recovery; the runbook gives the Slurm generation step. The current project has 31 IP/QIP assignments. The SPR5
 workflow uses four CPUs/16 GB for simulations and 20 CPUs/60 GB for compilation,
 in the `def` partition. Compilation submits `sbatch` and hands control back
 immediately; the job sends start and completion/error status pings. Validated

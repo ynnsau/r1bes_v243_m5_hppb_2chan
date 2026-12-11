@@ -27,10 +27,12 @@ being used by another run.
 
 ## Required Simulation Acceptance Gate
 
-There is one complete simulation gate:
+Use the same complete gate for both hosts. P0 runs it under the simulation
+resource lock with up to 32 parallel case workers. The SPR5 Slurm entry point
+is shown below. [P0 launcher and receipt transfer](WORKFLOW_LOCAL_SPR5.md#validate-the-exact-inputs)
 
 ```bash
-tools/run_spr5.sh simulation sim-validate
+SRUN_ACCOUNT=def tools/run_spr5.sh simulation sim-validate
 ```
 
 It includes workflow-tool tests, standalone full tests and the range-head forward-progress regression, legacy integration full/stress, active WPPP/HPPB contention
@@ -66,7 +68,7 @@ Use the Slurm handoff wrapper after simulation:
 
 ```bash
 tools/run_spr5.sh compile quartus-quick
-tools/run_spr5.sh compile quartus-full MIN_WNS=0
+tools/run_spr5.sh compile quartus-full MIN_WNS=-0.799
 ```
 
 Do not submit both simultaneously in one worktree. Submission returns the job
@@ -78,14 +80,15 @@ Quick elaboration requires a zero process status, no Quartus error marker,
 and a fresh `cxltyp2_ed.syn.quick_elab.rpt`. It proves elaboration, not fitting,
 timing, assembly, or board readiness.
 
-Full compilation requires a successful fresh flow, fresh STA evidence, no
-Quartus error marker, unchanged validated inputs, and parseable
-`coreclkout_hip` setup WNS >= 0 ns. Both the command wrapper and project defaults
-use this zero-slack threshold. A lower value is a deliberate change to the
-acceptance target and must be identified in the handoff; it cannot establish
-400 MHz closure. A clean Quartus exit below the selected threshold is
-`timing_fail`, not PASS. Review other setup/hold summaries before claiming
-whole-design timing closure.
+Full implementation requires successful fresh assembly and STA, unchanged
+validated inputs and a parseable `coreclkout_hip` setup WNS. The wrapper
+compares WNS against an inclusive minimum. The project uses `MIN_WNS=-0.799`
+for the requested target of better than −0.800 ns at three-decimal precision.
+The default 0 ns gate tests core setup closure. Review the remaining setup and
+hold summaries for whole-design closure. A run below its selected threshold
+records `timing_fail` in the full result. A source mismatch also fails the
+outer job. Record an explicitly approved board-release cutoff separately.
+[Seeded fit and publication procedure](WORKFLOW_LOCAL_SPR5.md#read-the-result-and-release-a-selected-fit)
 
 Terminal results must refer to the current invocation and its archived
 reports. The shared `hardware_test_design/output_files` directory is not a
