@@ -71,6 +71,7 @@ module wppp_tb;
     } read_request_t;
 
     read_request_t request_queue[$];
+    logic [1023:0] outstanding_reads;
     logic [63:0] expected_address [0:1023];
     logic [511:0] expected_data [0:1023];
     bit expected_valid [0:1023];
@@ -99,6 +100,21 @@ module wppp_tb;
         end
         return value;
     endfunction
+
+    // Independent pin-level reference for the busy bit on every issued or stalled ID.
+    always @(posedge clk) begin
+        if (reset_n && dut.lut_in_use !== outstanding_reads[accepted_read_count % 1024])
+            $fatal(1, "busy lookahead disagrees with accepted AR/R traffic at ID %0d",
+                   accepted_read_count % 1024);
+        if (!reset_n || csr_flush_lut)
+            outstanding_reads <= '0;
+        else begin
+            if (read_channel.arvalid && read_channel.arready)
+                outstanding_reads[read_channel.arid[9:0]] <= 1'b1;
+            if (read_channel.rvalid && read_channel.rready)
+                outstanding_reads[read_channel.rid[9:0]] <= 1'b0;
+        end
+    end
 
     always @(posedge clk) begin
         if (!reset_n) begin
@@ -581,6 +597,67 @@ module wppp_tb;
         finish_test("RUN_NCP_RESET");
     endtask
 
+    task automatic run_id_lookahead;
+        enqueue_hint(CXL_BASE + 64'h20000, 1027);
+        do @(posedge clk); while (!read_channel.arvalid);
+        for (int id = 0; id < 1023; id++) begin
+            if (id != 0) @(posedge clk);
+            if (!read_channel.arvalid || read_channel.arid !== 12'(id))
+                $fatal(1, "bubble or wrong ID in ready stream at %0d", id);
+        end
+        @(negedge clk);
+        read_channel.arready = 0;
+        repeat (3) begin
+            @(posedge clk);
+            if (!read_channel.arvalid || read_channel.arid !== 1023)
+                $fatal(1, "last ID did not hold under backpressure");
+        end
+        // Release the following ID on the exact edge that advances the cursor.
+        @(negedge clk);
+        read_channel.arready = 1;
+        read_channel.rresp = 2'b10;
+        read_channel.rvalid = 1;
+        read_channel.rid = 0;
+        @(posedge clk);
+        if (!read_channel.rready || !read_channel.arvalid || read_channel.arid !== 1023)
+            $fatal(1, "missing simultaneous wrap and release of ID 0");
+        @(negedge clk);
+        read_channel.rvalid = 0;
+        @(posedge clk);
+        if (!read_channel.arvalid || read_channel.arid !== 0)
+            $fatal(1, "forwarded ID 0 was not reusable on the next edge");
+        // A different ID with the same low five bits must not release ID 1.
+        @(negedge clk);
+        read_channel.rid = 33;
+        read_channel.rvalid = 1;
+        @(posedge clk);
+        if (read_channel.arvalid || !read_channel.rready) $fatal(1, "expected ID 1 busy");
+        @(negedge clk);
+        read_channel.rid = 1;
+        read_channel.arready = 0;
+        @(posedge clk);
+        if (read_channel.arvalid || !read_channel.rready) $fatal(1, "ID 33 released ID 1");
+        @(negedge clk);
+        read_channel.rvalid = 0;
+        repeat (2) begin
+            @(posedge clk);
+            if (!read_channel.arvalid || read_channel.arid !== 1)
+                $fatal(1, "released request did not hold ID 1");
+        end
+        // A flush coincident with AR wins over the set and clears the next busy ID.
+        @(negedge clk);
+        csr_flush_lut = 1;
+        read_channel.arready = 1;
+        @(posedge clk);
+        if (!read_channel.arvalid || read_channel.arid !== 1) $fatal(1, "lost pending AR");
+        @(negedge clk);
+        csr_flush_lut = 0;
+        @(posedge clk);
+        if (!read_channel.arvalid || read_channel.arid !== 2 || dut.lut_inst.id2addr_valids !== '0)
+            $fatal(1, "flush failed to clear the table and next candidate together");
+        finish_test("RUN_ID_LOOKAHEAD");
+    endtask
+
     task automatic run_response_probe;
         read_request_t first;
         // Fill all ID slots without returning data. The 1,025th line needs ID 0.
@@ -629,6 +706,7 @@ module wppp_tb;
         $display("RUN_HINT_QUEUE");
         $display("RUN_LUT_FLUSH");
         $display("RUN_ID_WRAP");
+        $display("RUN_ID_LOOKAHEAD");
         $display("RUN_AR_LAST_STALL");
         $display("RUN_RANGE_HEAD_BLOCK_REPRO");
         $display("RUN_READ_ERRORS");
@@ -658,6 +736,8 @@ module wppp_tb;
             run_lut_flush();
         else if ($test$plusargs("RUN_ID_WRAP"))
             run_id_wrap();
+        else if ($test$plusargs("RUN_ID_LOOKAHEAD"))
+            run_id_lookahead();
         else if ($test$plusargs("RUN_AR_LAST_STALL"))
             run_ar_last_stall();
         else if ($test$plusargs("RUN_READ_ERRORS")) run_read_errors();

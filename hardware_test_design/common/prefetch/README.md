@@ -60,7 +60,10 @@ migration state has no connection to WPPP hint lookup or cache insertion.
   abort, range, and LUT gating; IDs and cacheline state advance only on the AR
   handshake.
 - `wppp_lut.sv`: records the exact accepted AR address under `arid[9:0]` and
-  prevents reuse until the corresponding read response consumes it.
+  prevents reuse until the corresponding read response consumes it. Each of 32
+  banks checks the next issue ID on the current AR handshake. An accepted
+  return for that next ID is forwarded on the same edge. A stalled candidate
+  becomes available when its own response transfers.
 - `wppp_hb_resp.sv`: accepts out-of-order responses, obtains the original
   address from the LUT RAM, and aligns it with the payload through two stages.
 - `wppp_ncp.sv`: contains both the inactive FSM implementation and active

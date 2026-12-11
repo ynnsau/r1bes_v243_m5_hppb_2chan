@@ -60,6 +60,7 @@ localparam MAX_REQUEST_COUNT = 32'd256; // max prefetch request count
 
 /* other */
 logic [9:0] curr_rid;
+logic [9:0] next_arid;
 logic [63:0] push_page_addr_r, filter_addr_r;
 logic [31:0] success_count;
 logic write_lut, read_lut;
@@ -105,10 +106,12 @@ wppp_lut lut_inst(
     .write_lut(write_lut),
     .read_lut(read_lut),
     .curr_arid(wppp_axi_r_ch.arid[9:0]),
+    .next_arid(next_arid),
     .curr_araddr(wppp_axi_r_ch.araddr),
     .curr_rid(curr_rid),
     .lut_valid(lut_valid),
-    .lut_in_use(lut_in_use),
+    .lut_in_use(),
+    .issue_in_use(lut_in_use),
     .push_page_addr_r(push_page_addr_r)
 );
 
@@ -141,6 +144,7 @@ wppp_hb_req hb_req_inst(
     .abort_op(abort_op),
     .range_drop(range_drop),
     .write_lut(write_lut),
+    .next_arid(next_arid),
     .hint_fifo_drop_count(hint_fifo_drop_count),
     .hint_fifo_full_cycle_count(hint_fifo_full_cycle_count),
     .hint_fifo_full_episode_count(hint_fifo_full_episode_count),

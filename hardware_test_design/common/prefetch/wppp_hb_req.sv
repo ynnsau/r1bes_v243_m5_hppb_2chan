@@ -41,7 +41,8 @@ import wppprefetch_pkg::*;
     output logic [63:0] hint_fifo_drop_count,
     output logic [63:0] hint_fifo_full_cycle_count,
     output logic [63:0] hint_fifo_full_episode_count,
-    output logic        hint_fifo_ready
+    output logic        hint_fifo_ready,
+    output logic [9:0]  next_arid
 );
 /* const */
 assign  arlen        = '0   ;
@@ -66,7 +67,6 @@ logic active_addr_in_range;
 logic launch_valid;
 logic ar_pending;
 logic ar_fire;
-logic [11:0] held_arid;
 logic [63:0] held_araddr;
 logic queue_full_d;
 (*preserve_for_debug *) logic [7:0] usedw;
@@ -101,7 +101,8 @@ assign launch_valid = active_valid & enable_prefetch_i & active_addr_in_range & 
 // low at a sampling edge, ar_pending captures the complete payload and keeps
 // VALID asserted even if enable/abort/range/LUT controls subsequently change.
 assign arvalid = ar_pending | launch_valid;
-assign arid = ar_pending ? held_arid : {2'b0, curr_arid};
+// The cursor advances only on AR acceptance, so it also holds the pending ID.
+assign arid = {2'b0, curr_arid};
 assign araddr = ar_pending ? held_araddr : active_base_addr;
 assign aruser = 6'b110000; // used to be Host Bias, now it is Device Bias
 assign ar_fire = arvalid & arready;
@@ -141,11 +142,11 @@ end
 always_ff @(posedge axi4_mm_clk) begin
     if (!axi4_mm_rst_n) begin
         curr_arid <= '0; /* arid id, up counter */
+        next_arid <= 10'd1;
         active_valid <= 1'b0;
         lines_remaining <= '0;
         active_base_addr <= '0;
         ar_pending <= 1'b0;
-        held_arid <= '0;
         held_araddr <= '0;
         queue_full_d <= 1'b0;
         hint_fifo_drop_count <= '0;
@@ -174,7 +175,6 @@ always_ff @(posedge axi4_mm_clk) begin
 
         if (~ar_pending & launch_valid & ~arready) begin
             ar_pending <= 1'b1;
-            held_arid <= {2'b0, curr_arid};
             held_araddr <= active_base_addr;
         end
         else if (ar_pending & arready) begin
@@ -184,7 +184,8 @@ always_ff @(posedge axi4_mm_clk) begin
         if (range_drop) begin
             active_valid <= 1'b0;
         end else if (ar_fire) begin
-            curr_arid <= curr_arid + 10'd1;
+            curr_arid <= next_arid;
+            next_arid <= next_arid + 10'd1;
             lines_remaining <= lines_remaining - 1'b1;
             if (lines_remaining == 1) begin
                 active_valid <= 1'b0;

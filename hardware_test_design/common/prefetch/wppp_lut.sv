@@ -16,26 +16,49 @@ module wppp_lut
     // input  logic          resp_rden,
     output logic          lut_valid, // indicate if the LUT entry is valid
     output logic          lut_in_use, // indicate if the LUT entry is being used
-    output logic [63:0]   push_page_addr_r // addr read from the LUT
+    output logic [63:0]   push_page_addr_r, // addr read from the LUT
+    input  logic [ID_WIDTH-1:0] next_arid, // cursor after accepting this AR
+    output logic          issue_in_use
 );
 
 
-/* id to address valid LUT */
+// Each bank checks the next candidate in parallel with the current request.
+// Only the selected bank can report busy. Issue sees this registered result
+// instead of reading the entire table and writing it again in one cycle.
+localparam int ROW_WIDTH = ID_WIDTH < 5 ? ID_WIDTH : 5;
+localparam int BANK_SIZE = 1 << ROW_WIDTH;
+localparam int BANK_COUNT = (LUT_DEPTH + BANK_SIZE - 1) / BANK_SIZE;
 logic [LUT_DEPTH - 1:0] id2addr_valids;
+logic [BANK_COUNT-1:0] candidate_busy;
 assign lut_valid = id2addr_valids[curr_rid];
-assign lut_in_use = id2addr_valids[curr_arid];
+assign lut_in_use = id2addr_valids[curr_arid]; // direct query used by standalone table clients
+assign issue_in_use = |candidate_busy;
 
-always_ff @(posedge axi4_mm_clk) begin
-    if (!axi4_mm_rst_n || flush_lut) begin
-        id2addr_valids <= '0;
+for (genvar bank = 0; bank < BANK_COUNT; bank++) begin : ID_BANK
+    localparam int BASE = bank * BANK_SIZE;
+    localparam int ROWS = LUT_DEPTH - BASE < BANK_SIZE ? LUT_DEPTH - BASE : BANK_SIZE;
+    wire [ROWS-1:0] valids = id2addr_valids[BASE +: ROWS];
+    wire set_bank = write_lut && (curr_arid >> ROW_WIDTH) == bank;
+    wire clear_bank = read_lut && (curr_rid >> ROW_WIDTH) == bank;
+
+    for (genvar row = 0; row < ROWS; row++) begin : ID_ROW
+        always_ff @(posedge axi4_mm_clk) begin
+            if (!axi4_mm_rst_n || flush_lut ||
+                (clear_bank && curr_rid[ROW_WIDTH-1:0] == ROW_WIDTH'(row)))
+                id2addr_valids[BASE + row] <= 1'b0;
+            else if (set_bank && curr_arid[ROW_WIDTH-1:0] == ROW_WIDTH'(row))
+                id2addr_valids[BASE + row] <= 1'b1;
+        end
     end
-    else begin
-        if (write_lut) begin // writing to LUT
-            id2addr_valids[curr_arid] <= 1'b1;
-        end
-        if (read_lut) begin // reading from LUT
-            id2addr_valids[curr_rid] <= 1'b0;
-        end
+
+    always_ff @(posedge axi4_mm_clk) begin
+        if (!axi4_mm_rst_n || flush_lut)
+            candidate_busy[bank] <= 1'b0;
+        else if (write_lut)
+            candidate_busy[bank] <= (next_arid >> ROW_WIDTH) == bank &&
+                valids[next_arid[ROW_WIDTH-1:0]] && !(read_lut && curr_rid == next_arid);
+        else if (clear_bank && curr_rid == curr_arid)
+            candidate_busy[bank] <= 1'b0;
     end
 end
 

@@ -59,6 +59,7 @@ pings; keep `WORKFLOW_NOTIFY=0` for local iteration.
 | `RUN_READ_ERRORS` | Full | Exercises all four RRESP codes, checks the two successful pushes, both aborted lines and ID release. |
 | `RUN_NCP_RESET` | Full | Resets between AW and W in both orders with multiple queued lines. Only fresh writes may complete. |
 | `RUN_RESPONSE_PROBE` | Full | Holds all 1,024 read IDs, interrupts the busy-ID wait, checks the 128-clock trigger and exercises mapped and unmapped clears. |
+| `RUN_ID_LOOKAHEAD` | Full | Checks one read per ready clock, release of ID 0 on the wrap edge, stalled issue, independent bank clears and flush coincident with AR. |
 | `RUN_RANGE_HEAD_BLOCK_REPRO` | sim-repro | Drops an invalid fragment or suffix, preserves an already offered AR across a window change, then issues the next valid hint. |
 
 ## Behavioral IP Boundary
