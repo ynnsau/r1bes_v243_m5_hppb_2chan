@@ -24,6 +24,8 @@ competing sources of truth.
   stable WPPP module contracts, assumptions, and active-versus-legacy map.
 - [`WPPP_ATC_CSR.md`](WPPP_ATC_CSR.md): software-visible WPPP translation-cache
   controls, status, counters, CDC semantics, and programming sequence.
+- The [response FIFO capture guide](wppp_response_fifo_signaltap.md) covers the
+  two-port stream-sum probe and its three trigger presets.
 - [`../tools/README.md`](../tools/README.md): deterministic compile and ping
   tooling interfaces.
 

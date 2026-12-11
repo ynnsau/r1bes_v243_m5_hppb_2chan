@@ -581,6 +581,47 @@ module wppp_tb;
         finish_test("RUN_NCP_RESET");
     endtask
 
+    task automatic run_response_probe;
+        read_request_t first;
+        // Fill all ID slots without returning data. The 1,025th line needs ID 0.
+        enqueue_hint(CXL_BASE + 64'h10000, 1025);
+        wait (accepted_read_count == 1024);
+        @(negedge clk);
+        if (dut.hb_req_inst.curr_arid !== 0 || !dut.lut_in_use)
+            record_error("next ID was not busy at wrap");
+        repeat (73) @(negedge clk);
+        read_channel.arready = 0;
+        @(negedge clk);
+        if (dut.hb_req_inst.debug_busy_id_cycles !== 0)
+            record_error("AR backpressure did not interrupt the busy-ID count");
+        read_channel.arready = 1;
+        repeat (127) @(negedge clk);
+        if (dut.hb_req_inst.debug_busy_id_cycles !== 127)
+            record_error("early or missing busy-ID trigger");
+        repeat (5) @(negedge clk);
+        if (dut.hb_req_inst.debug_busy_id_cycles !== 128)
+            record_error("busy-ID trigger did not saturate at 128");
+        first = request_queue[0];
+        drive_one_response(first);
+        end_response_stream();
+        if (dut.hb_resp_inst.debug_unmapped_r !== 0)
+            record_error("mapped return triggered the missing-map witness");
+        wait_for_reads(1025, DEFAULT_TIMEOUT);
+        wait_for_writes(1, DEFAULT_TIMEOUT);
+        if (dut.hb_req_inst.debug_busy_id_cycles !== 0)
+            record_error("busy-ID count survived issue of the released ID");
+        pulse_lut_flush();
+        drive_one_response(request_queue[621]);
+        end_response_stream();
+        if (dut.hb_resp_inst.debug_unmapped_r !== 1 ||
+            dut.hb_resp_inst.debug_last_clear_rid !== 10'd621)
+            record_error("unmapped accepted return lost its pulse or clear index");
+        @(negedge clk);
+        if (dut.hb_resp_inst.debug_unmapped_r !== 0)
+            record_error("missing-map pulse survived an idle cycle");
+        finish_test("RUN_RESPONSE_PROBE");
+    endtask
+
     task automatic list_tests;
         $display("RUN_SINGLE_HINT");
         $display("RUN_OUT_OF_ORDER");
@@ -592,6 +633,7 @@ module wppp_tb;
         $display("RUN_RANGE_HEAD_BLOCK_REPRO");
         $display("RUN_READ_ERRORS");
         $display("RUN_NCP_RESET");
+        $display("RUN_RESPONSE_PROBE");
         $display("WPPP_TEST_PASS: LIST_TESTS");
         $finish;
     endtask
@@ -602,6 +644,8 @@ module wppp_tb;
 
         if ($test$plusargs("LIST_TESTS"))
             list_tests();
+        else if ($test$plusargs("RUN_RESPONSE_PROBE"))
+            run_response_probe();
         else if ($test$plusargs("RUN_NCP_RESET"))
             run_ncp_reset();
         else if ($test$plusargs("RUN_OUT_OF_ORDER"))

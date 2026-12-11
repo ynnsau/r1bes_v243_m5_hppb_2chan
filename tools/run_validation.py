@@ -15,7 +15,7 @@ from workflow_guard import read_json, require_same, source_manifest, utc_now, wr
 # target, suite output variable, expected case count, summary status/case status
 GATES = (
     ("test-tools", None, 0, None, None),
-    ("sim-full", "FULL_LOG_DIR", 9, "pass", "PASS"),
+    ("sim-full", "FULL_LOG_DIR", 10, "pass", "PASS"),
     ("sim-repro", "REPRO_LOG_DIR", 1, "pass", "PASS"),
     ("sim-integration-full", "FULL_LOG_DIR", 5, "pass", "PASS"),
     ("sim-integration-stress", "STRESS_LOG_DIR", 4, "pass", "PASS"),

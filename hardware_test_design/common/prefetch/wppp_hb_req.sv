@@ -108,6 +108,19 @@ assign ar_fire = arvalid & arready;
 assign write_lut = ar_fire;
 assign hint_fifo_ready = axi4_mm_rst_n && enable_prefetch_i && !queue_full;
 
+// SignalTap witness. curr_arid advances only on ar_fire, so a continuous
+// qualified wait is necessarily on the same ID. Bit 7 holds after 128 edges.
+(* preserve_for_debug *) logic [7:0] debug_busy_id_cycles;
+wire waiting_on_id = active_valid && enable_prefetch_i && active_addr_in_range &&
+                     lines_remaining != 0 && !abort_op && !ar_pending &&
+                     lut_in_use && arready;
+always_ff @(posedge axi4_mm_clk) begin
+    if (!axi4_mm_rst_n || !waiting_on_id)
+        debug_busy_id_cycles <= '0;
+    else if (!debug_busy_id_cycles[7])
+        debug_busy_id_cycles <= debug_busy_id_cycles + 1'b1;
+end
+
 always_ff @(posedge axi4_mm_clk) begin
     if (!axi4_mm_rst_n) begin
         addr_low_limit <= '0;

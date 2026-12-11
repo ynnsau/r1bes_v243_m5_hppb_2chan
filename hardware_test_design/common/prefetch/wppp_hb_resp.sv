@@ -51,6 +51,21 @@ always_comb begin
 	hb_resp_out.push_addr = push_page_addr_r;
 end
 
+// The arbiter already routes only WPPP-owned replies to this engine.
+// Register the witness so its pulse identifies the preceding accepted edge.
+(* preserve_for_debug *) logic debug_unmapped_r;
+always_ff @(posedge axi4_mm_clk)
+    debug_unmapped_r <= axi4_mm_rst_n && read_lut && !lut_valid;
+
+// Hold the actual table index past the edge on which read_lut requests a clear.
+(* preserve_for_debug *) logic [9:0] debug_last_clear_rid;
+always_ff @(posedge axi4_mm_clk) begin
+    if (!axi4_mm_rst_n)
+        debug_last_clear_rid <= '0;
+    else if (read_lut)
+        debug_last_clear_rid <= curr_rid;
+end
+
 always_ff @(posedge axi4_mm_clk) begin
     if (!axi4_mm_rst_n) begin
         stage_1 <= '0;
