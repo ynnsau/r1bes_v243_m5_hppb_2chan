@@ -1,7 +1,8 @@
 `timescale 1ns/1ps
 
 module wppp_integration_tb #(
-    parameter bit USE_ATC = 1'b0
+    parameter bit USE_ATC = 1'b0,
+    parameter int DB_QUEUE_DEPTH = 64
 );
     localparam logic [63:0] MEM_BASE = 64'h0000_0061_8000_0000;
     localparam logic [63:0] MEM_END  = 64'h0000_0061_9000_0000;
@@ -9,7 +10,7 @@ module wppp_integration_tb #(
     localparam logic [63:0] ATC_OFFSET = 64'h0000_0001_0000_0000;
     localparam logic [33:0] WPPP_SPAN = 34'h0100_0000;
     localparam int TIMEOUT_CYCLES = 50000;
-    localparam int MAX_DB_REQUESTS = 320;
+    localparam int MAX_DB_REQUESTS = 1024;
 
     logic clk;
     logic rst_n;
@@ -173,6 +174,7 @@ module wppp_integration_tb #(
 
     fake_mc #(
         .READ_LATENCY(4),
+        .DB_QUEUE_DEPTH(DB_QUEUE_DEPTH),
         .MEM_BASE_ADDR(MEM_BASE),
         .MEM_END_ADDR(MEM_END)
     ) fake_mc_inst (
@@ -688,6 +690,107 @@ module wppp_integration_tb #(
             record_error("incorrect cold/warm page counts");
     endtask
 
+    task automatic run_atc_credit_pressure();
+        localparam int MAIN_LINES = 512;
+        localparam int EXTRA_HINTS = 96;
+        logic [63:0] base[2], pa, logged_pa;
+        logic [511:0] hints;
+        logic [63:0] admitted[2][$];
+        bit offered[logic [63:0]];
+        bit offered_all;
+        int expected[2], cycles;
+        base[0] = MEM_BASE + 64'h20000;
+        base[1] = MEM_BASE + 64'h80000;
+        hints = '0;
+        for (int slot = 0; slot < 2; slot++) begin
+            // Warm nine pages. The last page holds the single-line overload hints.
+            hints[64*slot+:64] = packed_atc_hint(base[slot] + ATC_OFFSET, 576);
+            for (int i = 0; i < MAIN_LINES + EXTRA_HINTS/2; i++) begin
+                pa = base[slot] + 64*i;
+                host_write(pa, line_pattern(pa, 16'hc480), 12'(i));
+            end
+        end
+        host_write(HINT_PAGE, hints, 12'h600);
+        wait_for_translation_stat(4, 18, 3000);
+        fake_mc_inst.hold_db_replies = 1;
+        for (int slot = 0; slot < 2; slot++)
+            hints[64*slot+:64] = packed_atc_hint(base[slot] + ATC_OFFSET, MAIN_LINES);
+        host_write(HINT_PAGE, hints, 12'h601);
+        cycles = 0;
+        while ((db_read_count_0 < 480 || db_read_count_1 < 480) && cycles < 3000) begin
+            @(negedge clk);
+            cycles++;
+        end
+        if (cycles == 3000) begin
+            record_error("ports did not reach 480 outstanding reads");
+            return;
+        end
+        fork
+            begin
+                // Record each warm extra hint handed to an engine. Every
+                // address is unique, so a duplicate or invented hint fails.
+                while (!offered_all) begin
+                    @(posedge clk);
+                    if (dut.hint_enq_valid_o) begin
+                        if (hint_enq_count_debug != 1 || !offered.exists(hint_enq_address_debug))
+                            record_error("unexpected translated hint during overload");
+                        else offered.delete(hint_enq_address_debug);
+                        admitted[hint_enq_sel_debug].push_back(hint_enq_address_debug);
+                    end
+                end
+            end
+            begin
+                for (int batch = 0; batch < EXTRA_HINTS/8; batch++) begin
+                    for (int word_index = 0; word_index < 8; word_index++) begin
+                        int index;
+                        index = 8*batch + word_index;
+                        pa = base[index%2] + 64*(MAIN_LINES + index/2);
+                        hints[64*word_index+:64] = packed_atc_hint(pa + ATC_OFFSET, 1);
+                        offered[pa] = 1;
+                    end
+                    host_write(HINT_PAGE, hints, 12'(batch));
+                    repeat (9) @(negedge clk); // Let the snooper finish each host line.
+                end
+                repeat (1000) @(negedge clk);
+                offered_all = 1;
+            end
+        join
+        if (translation_stats[7] == 0 || translation_stats[7] != offered.num() ||
+            dut.hint_snoop.hint_line_drop_count != 0 ||
+            admitted[0].size() + admitted[1].size() + offered.num() != EXTRA_HINTS)
+            record_error("decoded hint drop accounting mismatch");
+
+        // These controls do not reset the bridge. Its 480 pending replies
+        // must still have reservations after the engine restarts and ATC flushes.
+        @(negedge clk);
+        enable_wppp = 0;
+        flush_translation = 1;
+        @(negedge clk);
+        flush_translation = 0;
+        enable_wppp = 1;
+        repeat (12) @(negedge clk);
+        if (db_read_count_0 != 480 || db_read_count_1 != 480 ||
+            !db0_mc_ports.arready || !db1_mc_ports.arready ||
+            db0_mc_ports.arvalid || db1_mc_ports.arvalid ||
+            cpu_write_count_0 != 0 || cpu_write_count_1 != 0)
+            record_error("credit stop failed while both endpoints were ready for more reads");
+        fake_mc_inst.hold_db_replies = 0;
+        for (int port = 0; port < 2; port++) expected[port] = MAIN_LINES + admitted[port].size();
+        wait_for_cpu_writes(expected[0] + expected[1], 12000);
+        for (int port = 0; port < 2; port++) begin
+            for (int i = 0; i < expected[port]; i++) begin
+                if (i < MAIN_LINES) pa = base[1-port] + 64*i;
+                else pa = admitted[port][i-MAIN_LINES];
+                logged_pa = port == 0 ? db0_req_addr_log[i] : db1_req_addr_log[i];
+                if (logged_pa !== pa) record_error("pending hint resumed at wrong cacheline");
+                check_cpu_line(port, pa, line_pattern(pa, 16'hc480));
+            end
+        end
+        check_global_contract(expected[0], expected[1], expected[0], expected[1]);
+        $display("CXL credit pressure: 480/port, extra hints=%0d dropped=%0d delivered=%0d pushes=%0d+%0d",
+                 EXTRA_HINTS, offered.num(), EXTRA_HINTS-offered.num(), expected[0], expected[1]);
+    endtask
+
     task automatic run_hint_batch();
         logic [63:0] addr [8];
         logic [511:0] expected [8][2];
@@ -1120,7 +1223,10 @@ module wppp_integration_tb #(
             repeat (8) @(posedge clk);
         end
 
-        if ($test$plusargs("RUN_INT_ATC_ENGINE_STALL")) begin
+        if ($test$plusargs("RUN_INT_ATC_CREDIT_PRESSURE")) begin
+            active_test = "RUN_INT_ATC_CREDIT_PRESSURE";
+            run_atc_credit_pressure();
+        end else if ($test$plusargs("RUN_INT_ATC_ENGINE_STALL")) begin
             active_test = "RUN_INT_ATC_ENGINE_STALL";
             run_atc_engine_stall();
         end else if ($test$plusargs("RUN_INT_ATC_COLD_HIT")) begin
@@ -1171,4 +1277,8 @@ module wppp_atc_integration_tb;
     wppp_integration_tb #(
         .USE_ATC(1'b1)
     ) tb ();
+endmodule
+
+module wppp_atc_credit_integration_tb;
+    wppp_integration_tb #(.USE_ATC(1'b1), .DB_QUEUE_DEPTH(512)) tb ();
 endmodule

@@ -32,7 +32,7 @@ From this worktree with the project IP restored, run
 tools/run_spr5.sh simulation sim-axi-contention
 ```
 
-All 19 cases require a functional PASS. The existing target `sim-axi-repro` runs the seven original failure scenarios with positive assertions. `sim-axi-controls` runs three controls and nine additional cases. Both targets are part of `sim-validate`. A failure, timeout or missing PASS marker fails validation.
+The 14 `sim-axi-controls` cases and seven `sim-axi-repro` cases require a functional PASS. Both targets are part of `sim-validate`. A failure, timeout or missing PASS marker fails validation.
 
 | Cases | Required behavior |
 | --- | --- |
@@ -40,6 +40,7 @@ All 19 cases require a functional PASS. The existing target `sim-axi-repro` runs
 | `RUN_MUX_ENGINES`, `RUN_MUX_AR_STALL`, `RUN_MUX_AW_STALL` | Both engines overlap while memory stalls. Address, ID and user bits hold through acceptance on AR and AW. All 64 migration lines and 32 cacheline pushes drain. |
 | `RUN_MUX_FIFO_CREDIT`, `RUN_MUX_FIFO_CREDIT_ALONE` | Hold writes off, delay read replies, then stream them back. The FIFO must stay within capacity with WPPP active and idle. |
 | `RUN_MUX_CREDIT_BOUNDARY` | Accept 256 reads, return every line, hold off AW and confirm the FIFO is full. Change the AW user CSR during a stall and verify its old value on the pending transfer and its new value on the next. Accept one AW with W still blocked and require exactly one additional read. Then drain all 320 lines. |
+| `RUN_MUX_CXL_READ_CREDITS` | Fill the shared 480-read window with all three clients. Stall an error reply at full, hold AR under a competing offer, accept AR and R together, drain out of order and reset at full. The scoreboard checks handshakes and routing on each side of the final merge. |
 | `RUN_MUX_FIFO_RESET` | Apply a one-clock common reset with data queued, reads outstanding and AW stalled. Submit fresh page pairs on the first cycle out of reset. Verify the new destinations and every byte. |
 | `RUN_MUX_REPEAT_BATCH` | Finish a full five-page batch, immediately submit a second migration without reset, and reuse the IDs of two pages with new addresses and data. Both completion counts must advance. |
 | `RUN_MUX_RANDOM_1`, `RUN_MUX_RANDOM_2`, `RUN_MUX_RANDOM_3` | Each fixed seed drives all 16 HPPB slots (1,024 lines) and 97 WPPP lines with independent channel stalls and out-of-order R and B. Require full credit occupancy, simultaneous reserve/release and reordered returns for both engines. |

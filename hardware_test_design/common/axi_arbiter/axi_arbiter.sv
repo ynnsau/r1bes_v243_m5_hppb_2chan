@@ -1,6 +1,7 @@
 module axi_arbiter
 #(
-    parameter ARB_BIT_POS = 11
+    parameter ARB_BIT_POS = 11,
+    parameter bit LIMIT_CXL_READS = 1'b0
 )
 (
     input logic                       axi4_mm_clk,
@@ -96,7 +97,42 @@ module axi_arbiter
     assign  axi_r_ch.arlock       = '0   ;
     assign  axi_r_ch.arregion     = '0   ;
 
-    logic ar_hold_p1, ar_select_p1;
+    logic ar_hold_p1, ar_select_p1, read_admit;
+    // The two final CXL merges each feed one 512-entry response RAM.
+    // Every AR is a single beat. Reserve a slot until the selected client
+    // takes R, including error responses and periods of write backpressure.
+    if (LIMIT_CXL_READS) begin : read_credits
+        localparam logic [9:0] READ_LIMIT = 10'd480;
+        logic [9:0] outstanding_reads;
+        logic full;
+        wire issue = axi_r_ch.arvalid && axi_r_ch.arready;
+        wire retire = axi_r_ch.rvalid && axi_r_ch.rready;
+
+        // Register the full flag so the counter comparison stays off the AR
+        // handshake path. At full, an R handshake reopens AR the next cycle.
+        assign read_admit = axi4_mm_rst_n && !full;
+        always_ff @(posedge axi4_mm_clk) begin
+            if (!axi4_mm_rst_n) begin
+                outstanding_reads <= '0;
+                full <= 1'b0;
+            end else begin
+                case ({issue, retire})
+                    2'b10: begin
+                        outstanding_reads <= outstanding_reads + 1'b1;
+                        full <= outstanding_reads == READ_LIMIT - 1'b1;
+                    end
+                    2'b01: begin
+                        if (outstanding_reads != '0)
+                            outstanding_reads <= outstanding_reads - 1'b1;
+                        full <= 1'b0;
+                    end
+                    default: ; // Simultaneous handshakes leave the reservation count unchanged.
+                endcase
+            end
+        end
+    end else begin : unbounded_inner_merge
+        assign read_admit = 1'b1;
+    end
     assign ar_select_p1 = ar_hold_p1 || !p0_axi_r_ch.arvalid;
 
     always_ff @(posedge axi4_mm_clk) begin
@@ -110,10 +146,10 @@ module axi_arbiter
                                                          p0_axi_r_ch.arid[ARB_BIT_POS-1:0]});
     assign axi_r_ch.araddr = ar_select_p1 ? p1_axi_r_ch.araddr : p0_axi_r_ch.araddr;
     assign axi_r_ch.aruser = ar_select_p1 ? p1_axi_r_ch.aruser : p0_axi_r_ch.aruser;
-    assign axi_r_ch.arvalid = ar_select_p1 ? p1_axi_r_ch.arvalid : p0_axi_r_ch.arvalid;
+    assign axi_r_ch.arvalid = read_admit && (ar_select_p1 ? p1_axi_r_ch.arvalid : p0_axi_r_ch.arvalid);
     // Port 0 can see idle READY, as before, except while a port 1 offer is locked.
-    assign p0_axi_r_ch.arready = !ar_hold_p1 && axi_r_ch.arready;
-    assign p1_axi_r_ch.arready = ar_select_p1 && axi_r_ch.arready;
+    assign p0_axi_r_ch.arready = read_admit && !ar_hold_p1 && axi_r_ch.arready;
+    assign p1_axi_r_ch.arready = read_admit && ar_select_p1 && axi_r_ch.arready;
 
     assign axi_r_ch.rready = axi_r_ch.rid[ARB_BIT_POS] ? p1_axi_r_ch.rready : p0_axi_r_ch.rready;
 
@@ -152,7 +188,7 @@ module cxl_axi_arbiter (
     axi_ports.aw_resp p1_axi_w_ch
 );
     axi_ports merged();
-    axi_arbiter #(.ARB_BIT_POS(11)) merge (
+    axi_arbiter #(.ARB_BIT_POS(11), .LIMIT_CXL_READS(1'b1)) merge (
         .axi4_mm_clk, .axi4_mm_rst_n, .axi_r_ch, .axi_w_ch(merged.aw_req),
         .p0_axi_r_ch, .p0_axi_w_ch, .p1_axi_r_ch, .p1_axi_w_ch
     );

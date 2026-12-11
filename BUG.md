@@ -1,6 +1,6 @@
 # Known WPPP Bugs and Contract Risks
 
-Last updated 2026-12-09.
+Last updated 2026-12-11.
 
 This is the issue/status index. Stable behavior belongs in the prefetch module
 contract, test definitions belong in the relevant simulation README, and
@@ -25,6 +25,19 @@ completed outcomes belong in `CHANGE.md`.
 | [`WPPP-ATC-RAM-013`](#wppp-atc-ram-013-replacement-pointers-expand-into-registers) | Inference corrected | FPGA area/timing | Isolated Quartus 25.3 synthesis comparison |
 | [HPPB migration FIFO credits](wppp_integration_sim/axi_contention/README.md) | Fixed, simulation verified | Migration completion and data | 256-slot boundary, concurrent migration and cacheline pushes, delayed replies and reset |
 | [Shared AXI address and response backpressure](wppp_integration_sim/axi_contention/README.md#current-behavior) | Fixed, simulation verified | Protocol | Contended AR/AW hold their owner. Stalled R/B reach the tagged client exactly once. |
+| [CXL read-response RAM overwrite](#cxl-read-response-ram-overwrite) | Fixed in RTL and simulation, board validation pending | Missing replies and stalled push engine | `RUN_MUX_CXL_READ_CREDITS`, `RUN_INT_ATC_CREDIT_PRESSURE` |
+
+## CXL read-response RAM overwrite
+
+SPR4 running `d92856c` received reply 642 and stored it in slot 197. Reply 202
+overwrote that slot before it was read. WPPP later waited indefinitely for ID 642.
+The per-engine push writer throttled AXI responses while the device continued
+to issue reads against the shared 512-entry bridge RAM.
+
+Each physical CXL port now admits at most 480 unanswered single-beat reads
+across WPPP, HPPB and address-list traffic. Only an accepted AXI response
+releases a reservation during normal operation. The fitted-FIFO simulation
+checks the cacheline payload and ID end to end under sustained write stalls.
 
 ## WPPP-AR-DEQUEUE-001: Final Hint Can Dequeue Before AR Handshake
 

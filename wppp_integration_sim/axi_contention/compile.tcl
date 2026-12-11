@@ -31,6 +31,10 @@ if {[file exists [file join $root wppp_integration_sim axi_contention mux_cxl_wr
     lappend sources mux_cxl_write_tb.sv
     lappend tops mux_cxl_write_tb
 }
+if {[file exists [file join $root wppp_integration_sim axi_contention mux_cxl_read_tb.sv]]} {
+    lappend sources mux_cxl_read_tb.sv
+    lappend tops mux_cxl_read_tb
+}
 vlog -sv -work work {*}$sources
 foreach top $tops {
     vopt -noincr -L altera_mf_ver -L altera_lnsim_ver work.$top -o ${top}_batch_opt

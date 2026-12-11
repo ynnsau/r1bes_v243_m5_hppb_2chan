@@ -142,11 +142,13 @@ or PCIe ATS implementation. The modeled miss service is 440 cycles (1.1 us at
 400 MHz) before cache insertion acceptance, followed by one RAM-write cycle.
 The missed page fragment is dropped; future hints may hit the filled entry.
 
-Delivery after an ATC hit is also best-effort: downstream responses may be
-discarded when an engine's 256-entry NCP response FIFO fills. Existing ATC and
-hint-FIFO counters do not count those response drops. Maximum hint-count
-support is not an end-to-end completion guarantee; see `WPPP-NCP-OVERFLOW-012`
-in `BUG.md` for the 512-line stalled-output reproducer.
+Each physical CXL port accepts up to 480 device reads awaiting an AXI response.
+WPPP, HPPB and the address-list reader share this limit. Each accepted response,
+including an error, frees one credit. At the limit an active warm hint keeps its
+next cacheline until read issue resumes. The engine throttles replies at 252 used
+push-write slots. During sustained pressure, CSR 76 counts new decoded hints
+dropped at the 32-entry input FIFO and CSR 86 counts whole host hint lines
+dropped by the occupied unpacker. See the [credit-pressure regression](../wppp_integration_sim/README.md).
 
 The hint region remains one 4 KiB page and no process ID is carried. Regions
 must stay read-only with unchanged mappings while any downstream read/push is

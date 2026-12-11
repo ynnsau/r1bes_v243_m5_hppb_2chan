@@ -4,6 +4,16 @@ Reverse-chronological outcomes for WPPP source, verification, and workflow
 changes. Open issue state belongs in `BUG.md`; detailed test contracts belong
 in the relevant simulation README.
 
+## 2026-12-11
+
+The final read arbiters share 480 outstanding reads among the clients of each
+physical CXL port. The two ports account independently for accepted reads and
+accepted replies. P0 reproduced the prior 512-slot overwrite on `d92856c`.
+With the RTL fix, a replay of the same SPR4 readiness pattern delivered all
+8,192 lines per port. The [AXI boundary](wppp_integration_sim/axi_contention/README.md)
+and [host hint pressure](wppp_integration_sim/README.md) tests are part of the
+maintained simulation gate.
+
 ## 2026-12-09
 
 The v3 engine now retires out-of-range remainders, counts matched read errors,

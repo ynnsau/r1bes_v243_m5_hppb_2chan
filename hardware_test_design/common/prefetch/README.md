@@ -75,6 +75,12 @@ migration state has no connection to WPPP hint lookup or cache insertion.
 
 - A hint describes contiguous 64-byte cachelines.
 - An AR handshake and LUT insertion are atomic (`write_lut = arvalid && arready`).
+- Each final CXL merge reserves one of 480 response slots per external AR
+  handshake and releases it on the external R handshake. The two ports have
+  independent limits. WPPP, migration and address-list requests on the same
+  port draw from the same count. The registered full flag blocks new reads
+  while allowing pending replies and writes to drain. The common bridge reset
+  starts a new count. Hint and ID-table controls do not reset the reservations.
 - FIFO-head ownership transfers once into the active-hint register. The active
   hint retires on its final AR handshake or when its remaining lines fail the range check.
 - Once ARVALID has been sampled with ARREADY low, ARVALID, ARID, ARADDR, and

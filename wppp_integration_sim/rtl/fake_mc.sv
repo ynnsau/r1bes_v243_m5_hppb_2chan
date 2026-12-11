@@ -3,7 +3,8 @@
 module fake_mc #(
     parameter int READ_LATENCY = 4,
     parameter logic [63:0] MEM_BASE_ADDR = 64'h0000_0061_8000_0000,
-    parameter logic [63:0] MEM_END_ADDR  = 64'h0000_0061_9000_0000
+    parameter logic [63:0] MEM_END_ADDR  = 64'h0000_0061_9000_0000,
+    parameter int DB_QUEUE_DEPTH = 64
 ) (
     input logic clk,
     input logic rst_n,
@@ -24,8 +25,8 @@ module fake_mc #(
 );
     typedef logic [511:0] line_t;
     typedef logic [57:0] line_key_t;
-    localparam int DB_QUEUE_DEPTH = 64;
     localparam int DB_QUEUE_PTR_W = $clog2(DB_QUEUE_DEPTH);
+    bit hold_db_replies;
 
     line_t mem [line_key_t];
 
@@ -95,9 +96,9 @@ module fake_mc #(
          (db1_r_ch.aruser != 6'b110000));
     wire db0_enqueue = db0_r_ch.arvalid && db0_r_ch.arready;
     wire db1_enqueue = db1_r_ch.arvalid && db1_r_ch.arready;
-    wire db0_launch = !db0_rvalid_reg && (db0_count > 0) &&
+    wire db0_launch = !hold_db_replies && !db0_rvalid_reg && (db0_count > 0) &&
                       (db0_rd_timer == 0);
-    wire db1_launch = !db1_rvalid_reg && (db1_count > 0) &&
+    wire db1_launch = !hold_db_replies && !db1_rvalid_reg && (db1_count > 0) &&
                       (db1_rd_timer == 0);
 
     function automatic line_key_t line_key(input logic [63:0] addr);
