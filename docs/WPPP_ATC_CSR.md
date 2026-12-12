@@ -1,6 +1,6 @@
 # WPPP Address-Translation Cache CSR Reference
 
-This document is the software-visible register contract for the first WPPP
+This document is the software-visible register contract for the 2 GiB WPPP
 address-translation cache (ATC). The CSR block runs at 125 MHz and the ATC
 runs at 400 MHz.
 
@@ -13,6 +13,9 @@ window.
 
 | Index | Byte offset | Name | Direction / access | Purpose |
 | ---: | ---: | --- | --- | --- |
+| 7 | `0x038` | `HPFN_OVERFLOW_COUNT` | Output, RO | Full 64-bit PFN buffer overflow count. CSR 6 keeps the low 16 bits at [63:48] and the write index at [41:32]. |
+| 62 | `0x1f0` | `PREFETCH_ABORT_COUNT` | Output, RO | Sum of both engines’ rejected fragment remainders and matched error responses. |
+| 63 | `0x1f8` | `PREFETCH_OK_COUNT` | Output, RO | Sum of both engines’ accepted W beats. Successful completion on B is separate. |
 | 66 | `0x210` | `WPPP_ATC_TRANSLATION_OFFSET` | Input, RW | Constant byte offset used as `PA = VA - offset`. Bits `[51:0]` are used; bits `[63:52]` must be zero and bits `[11:0]` must be zero for 4 KiB alignment. Software must keep the value stable while WPPP is active and flush the ATC after changing it. |
 | 67 | `0x218` | `WPPP_ATC_FLUSH` | Input, write-one event | Writing one to bit 0, with byte lane 0 enabled, requests a full ATC flush. The register reads as zero. One request toggles the CSR-domain event bit; do not issue another request until the current flush completes. |
 | 68 | `0x220` | `WPPP_ATC_STATUS` | Output, RO | ATC readiness, flush state, and live MSHR occupancy; see the field table below. |
@@ -42,7 +45,35 @@ window.
 | 92 | `0x2e0` | `WPPP_HINT_LINE_FULL_EPISODES` | Output, RO | Occupancy episodes of the one-line hint snoop buffer. |
 | 93 | `0x2e8` | `WPPP_ENGINE0_FIFO_FULL_EPISODES` | Output, RO | Transitions into engine 0 FIFO full. |
 | 94 | `0x2f0` | `WPPP_ENGINE1_FIFO_FULL_EPISODES` | Output, RO | Transitions into engine 1 FIFO full. |
-| 95 | `0x2f8` | Reserved | N/A | Reserved for a future WPPP-specific CSR. Software must ignore reads and write zero. |
+| 95 | `0x2f8` | `WPPP_DIAGNOSTICS` | Output, RO | Image configuration, sampled shared read credits in use, and sticky faults. |
+
+## CSR 95 diagnostics
+
+Wait for a snapshot after reset. Interpret this format only if bits [63:40] are
+`0x575001`. A quiet N+8 image reads `0x5750010248000000`. A quiet N+9 image
+reads `0x5750010249000000`. The identifier describes the configuration.
+Use the archived commit and bitstream hash to identify the exact fit.
+
+| Bits | Meaning |
+| --- | --- |
+| 63:48 | Magic `0x5750` |
+| 47:40 | Diagnostic format version 1 |
+| 39:32 | Coverage in GiB, currently 2 |
+| 31:28 | Number of banks, currently 4 |
+| 27:24 | Warm hit cycles from accepted lookup to ready engine |
+| 23, 22 | Sticky credit fault, port 1 then port 0 |
+| 21, 20 | Sticky WPPP return without a live ID, port 1 then port 0 |
+| 19:10 | Port 1 outstanding reads, normally 0–480 |
+| 9:0 | Port 0 outstanding reads, normally 0–480 |
+
+The outstanding counts include WPPP, HPPB and address-list reads at the
+physical port. A count of 480 means the port is applying backpressure.
+A credit fault records an over-limit count or a response retired at zero
+without a simultaneous issue. An unmatched reply is checked at the WPPP
+engine after routing. Both faults persist until the AXI reset. A cache flush
+keeps them. A reply that never returns may leave outstanding reads with both
+flags clear. Stop traffic, allow writes to drain and compare repeated samples
+with CSRs 62, 63 and 86–88. The read count alone cannot prove write completion.
 
 ## Status Fields
 
@@ -70,7 +101,11 @@ inside the coherent statistics snapshot:
 
 - All counters are unsigned 64-bit values and wrap modulo 2^64. They clear
   only on the corresponding power-on reset; an ATC flush never clears them.
-- CSRs 69 through 94 are copied as one coherent group every 64 fast-clock
+- CSRs 62, 63 and 69 through 95 share one source snapshot. The two engines
+  now count independently at 64 bits. The CSR domain adds the sampled port
+  values modulo 2^64. Read each register as one 64-bit word and subtract
+  modulo 2^64 for these images. Older images can wrap at each 32-bit source.
+  Multiple software reads may span snapshots. Sampling occurs every 64 fast-clock
   cycles when the previous request has been acknowledged. At 400 MHz, a new
   source snapshot is attempted every 160 ns. CSR visibility also includes the
   request/acknowledge clock-domain crossing, so software must not treat these

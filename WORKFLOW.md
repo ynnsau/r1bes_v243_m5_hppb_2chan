@@ -36,20 +36,25 @@ SRUN_ACCOUNT=def tools/run_spr5.sh simulation sim-validate
 ```
 
 It includes workflow-tool tests, standalone full tests and the range-head forward-progress regression, legacy integration full/stress, active WPPP/HPPB contention
-controls and repaired-case regressions, production ATC integration,
-and directed ATC tests. Suites execute sequentially to protect shared simulator
+controls and repaired-case regressions, production ATC integration, the
+[fitted FIFO matrix](verification/shared480/README.md) and directed ATC tests.
+The 2 GiB variants require 112 passing RTL cases across nine suites in
+addition to the tool tests. This includes 47 cases with fitted response FIFO
+models. These require paired case markers and exactly one `EDGE_PASS` per case.
+The input hashes cover the verification sources, readiness traces and model
+manifest. The runner checks both external FIFO models against that manifest. Suites execute sequentially to protect shared simulator
 libraries. `sim-smoke`, focused cases, or a partial list of passing suites are
 useful development feedback but do not replace `sim-validate` for a changed
 build input.
 
-Expected-pass tests require all of:
+The WPPP standalone and integration runners require all of the following.
 
 - zero child exit status;
 - the exact `WPPP_TEST_PASS: <test>` completion marker;
 - no WPPP/integration check or failure marker, Questa `** Error`/`** Fatal`,
   or nonzero `Errors:` marker.
 
-A failing case gets one separately named verbose rerun. A rerun-only success
+Those runners give a failing case one separately named verbose rerun. A rerun-only success
 is `FLAKY` and still fails acceptance; preserve the first failure. Passing
 transcripts may be gzip-compressed.
 

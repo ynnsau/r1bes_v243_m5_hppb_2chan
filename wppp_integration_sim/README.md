@@ -113,6 +113,8 @@ ATC integration and directed test targets.
 | `RUN_INT_NCP_BACKPRESSURE` | Stress | Independently holds NCP AW and W, checks stable payloads, holds BVALID low through the transfer while checking BREADY, and verifies exact CPU writes. |
 | `RUN_INT_OUT_OF_ORDER` | Stress | Captures four requests from each engine, returns each channel in reverse ID order, and checks LUT-based address/data restoration. |
 | `RUN_INT_HINT_SEQUENCE` | Stress | Checks an off-page write, sparse/zero slots, two safely separated hint lines, selector continuity, both engines, and exact copied data. |
+| `RUN_INT_CSR64` | ATC | Prime counter state just below 2^32. Use actual W handshakes, rejected addresses, matched read errors and PFN overflows. Check BAR reads, byte masks, sticky errors, sum, CDC, read-only writes and reset. |
+| `RUN_INT_ATC_VECTOR_STREAM` | ATC | Warm two 18-page spans, then decode 16 full packets of 17-line hints. Check 160 hits, zero drops, alternating packet selectors and 1,088 exact reads and pushes per port with one blocked sink. |
 | `RUN_INT_ATC_COLD_HIT` | ATC | Uses the production 48/16 record: the first reference misses and is dropped, delayed service inserts one translation, and a repeated reference hits and completes exact fake-MC-to-CPU copies. |
 | `RUN_INT_ATC_ENGINE_STALL` | ATC | Both sinks take W first and stall AW until both engines throttle R. After release, check 320 distinct cachelines per port and ten cold/warm pages. |
 | `RUN_INT_ATC_CREDIT_PRESSURE` | ATC | Offer 512 warm lines per port with all replies delayed. Both ports stop at 480 while the endpoints remain ready. Submit 96 extra hints through the host, check the ingress drop counter, toggle engine enable and flush the ATC. Check each admitted address and pushed payload after replies resume. |
@@ -125,11 +127,13 @@ were reached. No internal cache/MSHR state is forced.
 
 | Test | What it checks |
 | --- | --- |
+| `RUN_ATC_CAPACITY` | Each bank retains 16 pages spaced 128 MiB apart, checks the seventeenth victim, then flushes and remaps. |
+| `RUN_ATC_VECTOR_SPLITS` | Every starting line in every bank for 9- and 17-line vectors, including wrap from bank 3 to bank 0 and all four hit/miss combinations. |
 | `RUN_ATC_BANK_STREAM` | Consecutive same-set fills, alternating same-bank sets, independent replacement wrap and forwarding, duplicate-tag priority, and back-to-back alternating bank results with a bubble. |
-| `RUN_ATC_HIT_LATENCY` | Accepted warm lookup to engine transfer in exactly eight cycles; correct payload and flush cancellation across the new stages. |
+| `RUN_ATC_HIT_LATENCY` | Accepted warm lookup to engine transfer at the configured N+8 or N+9 edge for every bank and engine, with flush cancellation at each age. |
 | `RUN_ATC_TIMER_REUSE` | Simultaneous old-miss completion/new-miss allocation, eventual fill and MSHR release, and exact 440-cycle request / 441-cycle RAM-commit latency. |
 | `RUN_ATC_READY_RACE` | Ready withdrawn at the transfer edge; no unaccepted enqueue pulse and exactly one eventual accepted fragment. |
-| `RUN_ATC_FILL_PHASES` | Nine lookup timings around a due fill, including a request already in the RAM pipeline; exactly one unique admission/insertion and an eventual hit. |
+| `RUN_ATC_FILL_PHASES` | Sweep lookup timing around a due fill, including a request already in the RAM pipeline. Require exactly one unique admission/insertion and an eventual hit. |
 | `RUN_ATC_PAGES` | One-, two-, and three-page hints, selector retention, mixed hit/miss continuation, and fill/lookup overlap. |
 | `RUN_ATC_MIN_LATENCY` | A one-slot timer accepts four distinct mappings at a one-cycle service delay and returns each translated address on a warm lookup. |
 | `RUN_ATC_MSHR` | Same-VPN coalescing, eight-way hashed-set saturation, counted rejection, reuse of a way freed during an outstanding lookup, and flush between reservation and payload write. |
@@ -159,6 +163,7 @@ Run from the repository root through Slurm on SPR5:
 tools/run_spr5.sh simulation sim-integration-smoke
 tools/run_spr5.sh simulation sim-integration-atc
 tools/run_spr5.sh simulation sim-atc-directed
+tools/run_spr5.sh simulation sim-shared480
 tools/run_spr5.sh simulation sim-validate
 ```
 

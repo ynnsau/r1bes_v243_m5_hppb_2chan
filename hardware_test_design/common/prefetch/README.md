@@ -10,25 +10,25 @@ v2 WPPP read/push pipeline.
 wppp_hint_snoop                 (48/16 CMD-P hint decode and one-line ingress buffer)
 wppp_translation_stage         (FIFO, page splitter, MSHR, delay, PA guard)
   +-- fifo_81b_32d             (81-bit decoded-hint FIFO, depth 32)
-  +-- wppp_translation_cache   (2 banks x 16K sets x 8 ways)
+  +-- wppp_translation_cache   (4 banks x 16K sets x 8 ways)
         +-- 4 x wppp_translation_cache_bank
               +-- bram_b512_d16384 (one 512-bit x 16K RAM per bank)
   |
   +-- page-local translated fragments to two instances of:
 wppprefetch_rw_pipeline_v2
   +-- wppp_hb_req
-  |     +-- fifo_32w_73d       (73-bit hint FIFO, configured depth 256)
+  |     +-- fifo_73b_256d_sclr (73-bit hint FIFO, configured depth 256)
   +-- wppp_lut
   |     +-- w4096_d64          (ID -> original read address)
   +-- wppp_hb_resp
   +-- one pipeline register
   +-- wppp_ncp_pipe
-        +-- fifo_128w_588d     (588-bit response FIFO, configured depth 256)
+        +-- fifo_588b_256d_sclr(588-bit response FIFO, configured depth 256)
 ```
 
 `ed_top_wrapper_typ2.sv` instantiates the pipeline hierarchy twice. The AFU
 hint snoop advances the selector through all eight physical slots, including
-zero-count slots. The translation stage retains that selector on every page
+unused slots. The selector also flips at each line capture. The translation stage retains that selector on every page
 fragment. HPPB remains a separate AXI client at the final arbiters, but HPPB
 migration state has no connection to WPPP hint lookup or cache insertion.
 
@@ -46,12 +46,13 @@ migration state has no connection to WPPP hint lookup or cache insertion.
   up each VPN, models miss service with a 32-set/8-way MSHR and 440-cycle
   translation-service timer, applies the translated-PA range guard, and holds each accepted
   fragment until its selected engine FIFO is ready.
-- `wppp_translation_cache*.sv`: implement the banked 1 GiB-coverage cache.
+- `wppp_translation_cache*.sv`: implement the banked 2 GiB cache.
   Each bank uses one generated 512-bit by 16,384-entry RAM, with eight 64-bit
   ways packed into a row and byte enables selecting one way per insertion. A
   row sweep clears one set in every bank per cycle at POR and CSR flush; there
   is no reset port or reset loop over cache RAM.
-- `wppp_stats_cdc.sv`: snapshots all 26 64-bit statistics together every 64
+- `wppp_csr_snapshot.sv` uses `wppp_stats_cdc.sv` to sample 26 statistics,
+  CSR 95 and four 64-bit per-engine counters together every 64
   fast-clock cycles and transfers the held snapshot to the CSR clock with a
   request/acknowledge toggle.
 - `wppp_hb_req.sv`: accepts `{count,address}` hints, transfers each FIFO head
@@ -107,8 +108,9 @@ migration state has no connection to WPPP hint lookup or cache insertion.
 - A successful write statistic means W was accepted, not that B was OKAY.
 - The top-level AXI interface carries six AWUSER bits while the NCP module
   declares seven.
-- Generated FIFO descriptors specify depth 256 and 8-bit `usedw`; RTL retains
-  narrower debug occupancy signals from the earlier FIFO depths.
+- Both generated engine FIFOs have 256 entries and eight-bit `usedw`.
+  Admission checks the hint FIFO full flag. The response path throttles R
+  when the write FIFO reaches 252 entries.
 
 ## Translation-Cache Hint Contract
 
@@ -146,10 +148,10 @@ The production 64-bit software hint record is:
 
 ## Cache, Miss, and Flush Behavior
 
-- Geometry is two banks, 16,384 sets per bank, and eight 64-bit ways per set:
-  262,144 cached 4 KiB translations, representing 1 GiB of virtual coverage.
-- VA `[12]` selects the bank, VA `[26:13]` selects the set, and VA `[47:27]`
-  is the 21-bit tag. Entries contain a 40-bit PPN for 52-bit PA reconstruction.
+- Four banks with 16,384 sets each and eight 64-bit ways per set hold
+  524,288 cached 4 KiB translations, representing 2 GiB of virtual coverage.
+- VA `[13:12]` selects the bank, VA `[27:14]` selects the set, and VA `[47:28]`
+  is the 20-bit tag. Entries contain a 40-bit PPN for 52-bit PA reconstruction.
   Replacement is round-robin independently for every bank/set.
 - At fill acceptance each bank reads the per-set MLAB replacement pointer
   and registers an eight-bit victim-way mask. A consecutive fill to the same
@@ -160,6 +162,9 @@ The production 64-bit software hint record is:
   and selects a winner per pair at N+4. The cache registers the winning PPN
   at N+5. The translator captures the hit payload and PA range predicates at
   N+6, qualifies the range at N+7, and transfers to a ready engine at N+8.
+  Setting `REGISTER_BANK_RESULT` in `wppp_atc_config.sv` adds a register
+  for valid, hit and PPN after pair selection and before the global bank mux.
+  All later edges shift by one cycle. Engine acceptance becomes N+9.
 - The lookup samples the configured PA window and fragment length. While RAM
   is reading, the stage computes the inclusive last byte within the 4 KiB page.
   It compares the translated first byte against the lower bound and the last
@@ -199,8 +204,7 @@ The production 64-bit software hint record is:
 ## WPPP-Specific CSR Map
 
 The existing 96-entry CSR file uses the formerly idle range 66 through 95.
-CSR 67 is a write-one event implemented as a clock-domain-crossing toggle, not
-a sticky reset level. See [`../../../docs/WPPP_ATC_CSR.md`](../../../docs/WPPP_ATC_CSR.md)
+CSR 67 is a write-one event implemented as a clock-domain-crossing toggle. See [`../../../docs/WPPP_ATC_CSR.md`](../../../docs/WPPP_ATC_CSR.md)
 for the per-register direction, bit fields, counter semantics, and software
 programming sequence.
 
@@ -215,7 +219,7 @@ programming sequence.
 | 86–88 | Hint-line, engine-0 FIFO, and engine-1 FIFO drops |
 | 89–91 | Hint-line, engine-0 FIFO, and engine-1 FIFO full cycles |
 | 92–94 | Hint-line, engine-0 FIFO, and engine-1 FIFO full episodes |
-| 95 | Reserved |
+| 95 | Image version, coverage, banks, warm latency, sticky faults and port outstanding reads |
 
 The emulator processes all page fragments of one hint to completion. A
 future option is page-boundary time slicing: after completing one page

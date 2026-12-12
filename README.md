@@ -34,10 +34,15 @@ ID-to-address LUT -> response pipeline -> NCP writeback to the same address
                        CXL/HDM channels 0 and 1
 ```
 
-The active implementation adds a 1 GiB-coverage, two-bank/eight-way
+The active implementation adds a 2 GiB, four-bank, eight-way
 translation cache in front of two `wppprefetch_rw_pipeline_v2` instances. A
 cold page miss is dropped, serviced for 440 cycles, and inserted; a later hint
-can hit and reach a ready WPPP engine eight cycles after lookup acceptance. Each engine
+can hit and reach a ready WPPP engine at N+8 or N+9. The
+[configuration](hardware_test_design/common/prefetch/wppp_atc_config.sv)
+controls the extra bank register. Both builds use 480 shared read credits per
+port and [CSR 95 diagnostics](docs/WPPP_ATC_CSR.md#csr-95-diagnostics)
+with SignalTap disabled. See the [paired SPR5 build procedure](WORKFLOW_LOCAL_SPR5.md#two-gib-spr5-comparison).
+Each engine
 issues cacheline reads with 10-bit rotating request IDs, restores the original address when responses return out of order,
 and sends payloads back as NCP requests. Each engine throttles read responses before its 256-entry NCP FIFO fills.
 The [SPR4 stall capture guide](docs/wppp_v3_stall_signaltap.md) describes the debug build and triggers.
@@ -50,7 +55,7 @@ At the host-facing project boundary, AW and W for each host-originated write
 are assumed to be presented and accepted synchronously. The hint snoop relies
 on this contract: it qualifies on AWVALID and samples WDATA in that same cycle.
 Independently timed host AW/W handshakes are not supported by the current
-integration. (The WPPP-generated NCP path has its own AW-then-W behavior.)
+integration. The WPPP-generated NCP path handles AW and W independently.
 
 ## Quick Start
 
