@@ -52,8 +52,8 @@ See the [WPPP module contract](hardware_test_design/common/prefetch/README.md)
 and [engineering handoff](PROJECT.md) for exact behavior and known limitations.
 
 At the host-facing project boundary, AW and W for each host-originated write
-are assumed to be presented and accepted synchronously. The hint snoop relies
-on this contract: it qualifies on AWVALID and samples WDATA in that same cycle.
+share a handshake cycle. The snooper samples the hint page only when both
+channels transfer. Held VALID cycles cannot create additional packets.
 Independently timed host AW/W handshakes are not supported by the current
 integration. The WPPP-generated NCP path handles AW and W independently.
 

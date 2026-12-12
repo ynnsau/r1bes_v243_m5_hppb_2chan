@@ -98,24 +98,20 @@ width. The truncated seventh bit is zero in `7'b0100010`, so the current value
 is preserved. Confirm the platform encoding before changing either side;
 several other design blocks use the six-bit interface.
 
-## WPPP-HINT-HANDSHAKE-004: Hint Snoop Assumes Paired AW and W
+## WPPP-HINT-HANDSHAKE-004 — Repeated capture of a stalled doorbell
 
-Status: accepted project integration contract; exercised by the AXI-level
-integration harness
+Build A qualifies the passive host snoop on the paired AW and W handshake.
+The previous snoop could capture a held address before the controller was
+ready. After draining eight lanes it could capture the same write again.
+For example, the nine-stall case on `26bbcf2` produced two packets from
+one accepted host write. [SPR5 reproducer and measurements](/research/yans3/gitdoc/m5_wppp_compile_runs/timing-analysis/wppp_n9_snoop.O86nGkxw/RESULTS.md)
 
-Severity: medium
-
-`wppp_hint_snoop`, instantiated by `afu_top.sv`, recognizes the hint write with
-channel-0 AWVALID/address and captures WDATA in that cycle without independently
-pairing the AXI write channels. The project contract is now explicit: AW and W
-for a hint-page write are presented and accepted in the same clock cycle. The
-integration host driver obeys this rule and reports divergent AWREADY/WREADY
-while the paired request is active.
-
-Under that contract this is not classified as an RTL defect. A future source
-that permits independently timed hint AW/W handshakes must first add address/
-data pairing to the snoop or an adapter; merely relaxing the test driver would
-make hint data association ambiguous.
+The host bridge supplies a shared READY and expects paired single-beat writes.
+CSR 104 records an address accepted without matching data. On a drained
+interval with paired writes, check that CSR 96 equals CSR 92 plus CSR 97
+using before/after differences. CSR 86 still counts cycles with a matching
+address while busy. The outgoing NCP path retains independent AW/W handshakes.
+Board measurements are needed to attribute excess traffic to this mechanism.
 
 ## WPPP-FIFO-METADATA-005: Active RTL Retains Old USEDW Widths
 

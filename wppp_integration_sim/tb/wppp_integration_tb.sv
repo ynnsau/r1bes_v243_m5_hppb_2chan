@@ -589,7 +589,31 @@ module wppp_integration_tb #(
     // translation fill, generated 512x16K cache RAM, and the complete fake
     // CXL/fake-MC data path.  The first reference intentionally misses and is
     // dropped; the second reference hits the newly inserted translation.
-    task automatic run_atc_cold_then_hit();
+    // Hold the coupled host transaction across multiple eight-slot drains.
+    // No packet may enter the ATC until the memory controller accepts it.
+    task automatic send_atc_packet(input logic [63:0] addr, input logic [511:0] data,
+                                   input logic [11:0] id, input int wait_cycles);
+        logic [63:0] captures;
+        captures=dut.hint_snoop.hint_line_full_episode_count;
+        fake_mc_inst.hold_host_writes=(wait_cycles!=0);
+        fork
+            host_write(addr,data,id);
+            if(wait_cycles!=0) begin
+                wait (dut_to_mc_ports.awvalid && dut_to_mc_ports.wvalid);
+                repeat(wait_cycles) @(posedge clk);
+                #1;
+                if (dut.hint_snoop.hint_line_full_episode_count!==captures)
+                    record_error("held doorbell was captured before MC acceptance");
+                fake_mc_inst.hold_host_writes=0;
+            end
+        join
+        if (dut.hint_snoop.hint_line_full_episode_count!==captures+1 ||
+            dut.hint_snoop.hint_line_accepted_count!==captures+1 ||
+            dut.hint_snoop.hint_line_busy_drop_count!==0 || dut.hint_snoop.hint_line_unpaired_count!==0)
+            record_error("expected exactly one capture per accepted host write");
+    endtask
+
+    task automatic run_atc_cold_then_hit(input int stalls=0);
         logic [63:0] base_pa;
         logic [63:0] base_va;
         logic [511:0] expected [4];
@@ -609,7 +633,7 @@ module wppp_integration_tb #(
 
         hint_line = '0;
         hint_line[0 +: 64] = packed_atc_hint(base_va, 4);
-        host_write(HINT_PAGE + 64'h280, hint_line, 12'h520);
+        send_atc_packet(HINT_PAGE + 64'h280, hint_line, 12'h520, stalls);
 
         wait_for_translation_stat(1, 1, 1000);
         if ((db_read_count_0 != 0) || (db_read_count_1 != 0)) begin
@@ -628,7 +652,7 @@ module wppp_integration_tb #(
                 translation_stats[3], translation_stats[4]));
         end
 
-        host_write(HINT_PAGE + 64'h2c0, hint_line, 12'h521);
+        send_atc_packet(HINT_PAGE + 64'h2c0, hint_line, 12'h521, stalls*2);
         wait_for_cpu_writes(4, 10000);
         for (int i = 0; i < 4; i++) begin
             // The eight physical slots in the cold line preserve selector
@@ -1297,6 +1321,9 @@ module wppp_integration_tb #(
         end else if ($test$plusargs("RUN_INT_ATC_ENGINE_STALL")) begin
             active_test = "RUN_INT_ATC_ENGINE_STALL";
             run_atc_engine_stall();
+        end else if ($test$plusargs("RUN_INT_ATC_HELD_HINT")) begin
+            active_test = "RUN_INT_ATC_HELD_HINT";
+            run_atc_cold_then_hit(19);
         end else if ($test$plusargs("RUN_INT_ATC_COLD_HIT")) begin
             active_test = "RUN_INT_ATC_COLD_HIT";
             run_atc_cold_then_hit();

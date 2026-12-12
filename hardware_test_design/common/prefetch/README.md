@@ -96,9 +96,8 @@ migration state has no connection to WPPP hint lookup or cache insertion.
 ## Integration Assumptions and Limits
 
 - At the host-facing boundary, AW and W are presented and accepted in the same
-  clock cycle. `wppp_hint_snoop` relies on that project contract: it qualifies
-  on AWVALID and samples WDATA in that cycle; it does not independently pair
-  AXI address and data channels.
+  clock cycle. `wppp_hint_snoop` captures only on the paired handshake.
+  It never drives READY and has no independent address and data buffers.
 - Production hint slots use the 48/16 format below. The explicit simulation
   compatibility mode alone retains 50-bit direct addresses and 14-bit counts.
 - The translated PA guard uses
@@ -203,7 +202,7 @@ The production 64-bit software hint record is:
 
 ## WPPP-Specific CSR Map
 
-The existing 96-entry CSR file uses the formerly idle range 66 through 95.
+The CSR file has 105 entries. Build A adds read-only counters 96 through 104.
 CSR 67 is a write-one event implemented as a clock-domain-crossing toggle. See [`../../../docs/WPPP_ATC_CSR.md`](../../../docs/WPPP_ATC_CSR.md)
 for the per-register direction, bit fields, counter semantics, and software
 programming sequence.
@@ -216,10 +215,13 @@ programming sequence.
 | 69–74 | Hit, miss, coalesced miss, unique allocation, insertion, PA/translation rejection |
 | 75–80 | Invalid slot, decoded-FIFO drop, MSHR admission drop, timer-capacity drop, flush record drop, flush MSHR cancellation |
 | 81–85 | Decoded/timer full cycles and episodes, packed MSHR occupancy/high-water |
-| 86–88 | Hint-line, engine-0 FIFO, and engine-1 FIFO drops |
+| 86–88 | Busy snoop observations, engine-0 FIFO drops, engine-1 FIFO drops |
 | 89–91 | Hint-line, engine-0 FIFO, and engine-1 FIFO full cycles |
 | 92–94 | Hint-line, engine-0 FIFO, and engine-1 FIFO full episodes |
 | 95 | Image version, coverage, banks, warm latency, sticky faults and port outstanding reads |
+| 96–97 | Paired hint-page transfers and accepted packets dropped while busy |
+| 98–100, 101–103 | Physical port 0 and 1 W transfers, stall cycles and unused ready cycles with WPPP data waiting |
+| 104 | Accepted hint addresses missing a concurrent W transfer |
 
 The emulator processes all page fragments of one hint to completion. A
 future option is page-boundary time slicing: after completing one page

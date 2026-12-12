@@ -21,9 +21,9 @@ GATES = (
     ("sim-integration-stress", "STRESS_LOG_DIR", 4, "pass", "PASS"),
     ("sim-axi-controls", "AXI_CONTROL_LOG_DIR", 14, "pass", "PASS"),
     ("sim-axi-repro", "AXI_REPRO_LOG_DIR", 7, "pass", "PASS"),
-    ("sim-integration-atc", "ATC_LOG_DIR", 6, "pass", "PASS"),
+    ("sim-integration-atc", "ATC_LOG_DIR", 7, "pass", "PASS"),
     ("sim-shared480", "SHARED480_LOG_DIR", 47, "pass", "PASS"),
-    ("sim-atc-directed", "ATC_DIRECTED_LOG_DIR", 17, "pass", "PASS"),
+    ("sim-atc-directed", "ATC_DIRECTED_LOG_DIR", 18, "pass", "PASS"),
 )
 
 

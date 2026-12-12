@@ -27,6 +27,7 @@ module fake_mc #(
     typedef logic [57:0] line_key_t;
     localparam int DB_QUEUE_PTR_W = $clog2(DB_QUEUE_DEPTH);
     bit hold_db_replies;
+    bit hold_host_writes;
 
     line_t mem [line_key_t];
 
@@ -134,8 +135,8 @@ module fake_mc #(
         return result;
     endfunction
 
-    assign host_w_ch.awready = rst_n && !host_aw_pending && !host_bvalid_reg;
-    assign host_w_ch.wready  = rst_n && !host_w_pending && !host_bvalid_reg;
+    assign host_w_ch.awready = rst_n && !hold_host_writes && !host_aw_pending && !host_bvalid_reg;
+    assign host_w_ch.wready  = rst_n && !hold_host_writes && !host_w_pending && !host_bvalid_reg;
     assign host_w_ch.bid     = host_bid_reg;
     assign host_w_ch.bresp   = 2'b00;
     assign host_w_ch.buser   = '0;

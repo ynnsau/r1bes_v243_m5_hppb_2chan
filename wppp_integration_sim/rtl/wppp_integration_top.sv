@@ -69,6 +69,9 @@ module wppp_integration_top #(
         .clk(clk),
         .rst_n(rst_n),
         .host_awvalid(host_cxl_w_ch.awvalid),
+        .host_awready(host_mc_w_ch.awready),
+        .host_wvalid(host_cxl_w_ch.wvalid),
+        .host_wready(host_mc_w_ch.wready),
         .host_awaddr(host_cxl_w_ch.awaddr[51:0]),
         .host_wdata(host_cxl_w_ch.wdata),
         .hint_mech_addr(hint_mech_addr),
@@ -76,6 +79,7 @@ module wppp_integration_top #(
         .hint_enq_address(hint_enq_address_i),
         .hint_enq_num_of_cl(hint_enq_num_of_cl_i),
         .hint_enq_invalid(hint_invalid_i),
+        .hint_line_accepted_count(), .hint_line_busy_drop_count(), .hint_line_unpaired_count(),
         .hint_line_drop_count(),
         .hint_line_full_cycle_count(),
         .hint_line_full_episode_count()

@@ -6,6 +6,23 @@ in the relevant simulation README.
 
 ## 2026-12-11
 
+### Build A on the 2 GiB N+9 ATC
+
+The passive WPPP snoop waits for the host bridge to accept both the address
+and data before sampling a hint packet. A write held for nine clocks used to
+produce two packets. Two separately accepted writes with identical data
+still count twice. The one-packet buffer can drop a write while busy.
+[CSRs 96–104](docs/WPPP_ATC_CSR.md#build-a-bandwidth-checks) count accepted
+packets, busy drops, missing data on an accepted address and physical write
+activity on both ports. The output arbiters, credits, FIFO IP and HPPB are
+unchanged.
+
+The [integration and directed tests](wppp_integration_sim/README.md) add
+held host writes, including cold and warm lookups, and check the ordering
+and contents of all eight lanes. The maintained gate now covers 114 cases.
+
+### Shared read credits
+
 The final read arbiters share 480 outstanding reads among the clients of each
 physical CXL port. The two ports account independently for accepted reads and
 accepted replies. P0 reproduced the prior 512-slot overwrite on `d92856c`.

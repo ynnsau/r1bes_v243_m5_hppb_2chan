@@ -57,9 +57,8 @@ positions even when a position is unused. Explicit `PACKED_HINT_FORMAT=1`
 retains the previous 16/42 format for compatibility builds.
 
 At the host-facing boundary, this project explicitly assumes paired AXI write
-channels: AW and W are presented and accepted in the same clock cycle. The
-hint snoop relies on that rule by qualifying capture with AWVALID and sampling
-WDATA in that cycle. It does not buffer or independently associate host AW and
+channels. The hint snoop requires AWVALID, AWREADY, WVALID and WREADY on
+the same clock edge to sample WDATA. It does not independently associate AW and
 W, so a producer that separates those handshakes is outside the current
 integration contract. WPPP's outgoing NCP writer allows either AW/W transfer order.
 

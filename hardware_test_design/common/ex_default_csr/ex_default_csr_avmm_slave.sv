@@ -30,7 +30,7 @@
 module ex_default_csr_avmm_slave 
 import mig_params::*;
 #(
-    parameter REGFILE_SIZE = 96,    //  
+    parameter REGFILE_SIZE = 105,
     parameter UPDATE_SIZE  = 8      // first 8 read only, remaining r-w
 )(
  
@@ -113,7 +113,7 @@ import mig_params::*;
     output logic [63:0] csr_wppp_translation_offset,
     output logic        csr_wppp_flush_toggle,
     input  logic [63:0] wppp_translation_status,
-    input  logic [63:0] wppp_translation_stats [0:26]
+    input  logic [63:0] wppp_translation_stats [0:35]
 );
 
     logic [63:0] data [REGFILE_SIZE];    // CSR regfile
@@ -198,7 +198,7 @@ import mig_params::*;
             data[66] <= '0;
             data[67] <= '0;
             data[68] <= '0;
-            for (int stat = 0; stat < 27; stat++) begin
+            for (int stat = 0; stat < 36; stat++) begin
                 data[69 + stat] <= '0;
             end
             for (int i = UPDATE_SIZE; i < REGFILE_SIZE; i++) begin
@@ -250,11 +250,11 @@ import mig_params::*;
             data[62] <= prefetch_abt_cnt;
             data[63] <= prefetch_ok_cnt;
 
-            // WPPP translation-cache registers.  Registers 69..95 are
+            // WPPP translation-cache registers.  Registers 69..104 are
             // destination-domain snapshots and are read-only to software.
             data[67] <= '0;
             data[68] <= wppp_translation_status;
-            for (int stat = 0; stat < 27; stat++) begin
+            for (int stat = 0; stat < 36; stat++) begin
                 data[69 + stat] <= wppp_translation_stats[stat];
             end
         end    

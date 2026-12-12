@@ -631,7 +631,8 @@ module wppp_atc_directed_tb #(
               "CSR snapshot does not reflect hit/coalesced miss/fill activity");
     endtask
 
-    logic snoop_awvalid=0;
+    logic snoop_awvalid=0, snoop_awready=1, snoop_wready=1, snoop_wvalid=1;
+    wire [63:0] snoop_accepted, snoop_busy_drops, snoop_unpaired;
     logic [51:0] snoop_awaddr=0;
     logic [511:0] snoop_wdata=0;
     wire snoop_sel,snoop_invalid,packed_sel,packed_invalid;
@@ -643,16 +644,21 @@ module wppp_atc_directed_tb #(
     int snoop_invalids=0,packed_valids=0;
     wppp_hint_snoop snoop (
         .clk(clk),.rst_n(rst_n),.host_awvalid(snoop_awvalid),.host_awaddr(snoop_awaddr),
+        .host_awready(snoop_awready),.host_wvalid(snoop_wvalid),.host_wready(snoop_wready),
         .host_wdata(snoop_wdata),.hint_mech_addr(64'h90000000),
         .hint_enq_sel(snoop_sel),.hint_enq_address(snoop_address),
         .hint_enq_num_of_cl(snoop_count),.hint_enq_invalid(snoop_invalid),
+        .hint_line_accepted_count(snoop_accepted),.hint_line_busy_drop_count(snoop_busy_drops),
+        .hint_line_unpaired_count(snoop_unpaired),
         .hint_line_drop_count(snoop_drops),.hint_line_full_cycle_count(snoop_full),
         .hint_line_full_episode_count(snoop_episodes));
     wppp_hint_snoop #(.PACKED_HINT_FORMAT(1)) packed_snoop (
         .clk(clk),.rst_n(rst_n),.host_awvalid(snoop_awvalid),.host_awaddr(snoop_awaddr),
+        .host_awready(snoop_awready),.host_wvalid(snoop_wvalid),.host_wready(snoop_wready),
         .host_wdata(snoop_wdata),.hint_mech_addr(64'h90000000),
         .hint_enq_sel(packed_sel),.hint_enq_address(packed_address),
         .hint_enq_num_of_cl(packed_count),.hint_enq_invalid(packed_invalid),
+        .hint_line_accepted_count(),.hint_line_busy_drop_count(),.hint_line_unpaired_count(),
         .hint_line_drop_count(),.hint_line_full_cycle_count(),.hint_line_full_episode_count());
     always @(posedge clk) begin
         if(snoop_monitor) begin
@@ -668,6 +674,73 @@ module wppp_atc_directed_tb #(
     task automatic snoop_write(input logic [51:0] address,input logic [511:0] data);
         @(negedge clk); snoop_awvalid=1; snoop_awaddr=address; snoop_wdata=data;
         @(negedge clk); snoop_awvalid=0;
+    endtask
+    // Drive one complete, single-beat transaction while the bridge stalls.
+    // Compare with an independent one-line buffer draining eight slots.
+    task automatic hint_accept;
+        logic [63:0] expected[$];
+        logic [63:0] offered, captured, busy, busy_cycles, invalid_pairs;
+        int occupied, stalls, gap, tag;
+        bit paired, in_page;
+        offered=0; captured=0; busy=0; busy_cycles=0; invalid_pairs=0;
+        occupied=0; snoop_monitor=1;
+        for (int k=0;k<400;k++) begin
+            // The first 37 cases sweep 0..36 stalls from empty. The next
+            // two replay the exact same payload after the buffer drains.
+            gap=(k<39) ? 9 : ((k*11)%13);
+            stalls=(k<37) ? k : (k<50 ? 0 : ((k*7)%23));
+            if (k==399) stalls=1024;
+            if (k==39 || k==40) gap=0;
+            in_page=(k%17!=0 || k<50);
+            paired=(k%19!=0 || k<50);
+            tag=k==38 ? 37 : k;
+            cycles(gap);
+            occupied=(occupied>gap) ? occupied-gap : 0;
+            snoop_awaddr=in_page ? 52'h90000fc0 : 52'h90001000;
+            for (int lane=0;lane<8;lane++)
+                snoop_wdata[64*lane+:64]={16'h1234,16'(tag),16'(lane*2048),16'd17};
+            snoop_awvalid=1; snoop_wvalid=paired || k[0]; snoop_awready=0; snoop_wready=0;
+            if(in_page) busy_cycles+=(stalls<occupied) ? stalls : occupied;
+            occupied=(occupied>stalls) ? occupied-stalls : 0;
+            cycles(stalls);
+            check(snoop_accepted===offered && snoop_episodes===captured &&
+                  snoop_busy_drops===busy,"attempt counted before acceptance");
+            snoop_awready=1; snoop_wready=paired || !k[0];
+            if(in_page && occupied!=0) busy_cycles++;
+            if(in_page && !paired) invalid_pairs++;
+            if(in_page && paired) begin
+                offered++;
+                if(occupied!=0) busy++;
+                else begin
+                    captured++;
+                    occupied=9;
+                    for (int lane=0;lane<8;lane++)
+                        expected.push_back({16'b0,snoop_wdata[64*lane+16+:48]});
+                end
+            end
+            cycles(1);
+            snoop_awvalid=0; snoop_wvalid=0;
+            if(occupied!=0) occupied--;
+            check(snoop_accepted===offered && snoop_busy_drops===busy &&
+                  snoop_drops===busy_cycles && snoop_episodes===captured &&
+                  snoop_unpaired===invalid_pairs,"accepted/drop/observation accounting");
+        end
+        cycles(10);
+        check(snoop_invalids==0 && snoop_full==8*captured && snoop_accepted==snoop_episodes+snoop_busy_drops &&
+              busy>0 && invalid_pairs>0 && expected.size()==snoop_addresses.size(),"packet conservation");
+        foreach(expected[i])
+            check(snoop_addresses[i]===expected[i] && snoop_counts[i]===17,"lost, reordered or duplicated hint lane");
+        $display("HINT_ACCOUNTING packets=%0d captures=%0d busy_drops=%0d observations=%0d lanes=%0d",
+                 offered,captured,busy,busy_cycles,expected.size());
+        // Reset during serialization, then present a new packet.
+        snoop_awvalid=1; snoop_wvalid=1; snoop_wready=1; snoop_awaddr=52'h90000000;
+        cycles(1); snoop_awvalid=0; cycles(3); rst_n=0; cycles(2);
+        check({snoop_address,snoop_accepted,snoop_busy_drops,snoop_episodes,
+               snoop_unpaired,snoop_drops,snoop_full}==='0,"snoop reset state");
+        rst_n=1; cycles(10);
+        check(snoop_full==0,"residual data after reset");
+        snoop_write(52'h90000000,snoop_wdata); cycles(10);
+        check(snoop_accepted==1 && snoop_episodes==1 && snoop_full==8,"first packet after reset");
     endtask
     task automatic hint_abi;
         logic [511:0] line_data;
@@ -709,6 +782,7 @@ module wppp_atc_directed_tb #(
         else if($test$plusargs("RUN_ATC_READY_RACE")) test_name="RUN_ATC_READY_RACE";
         else if($test$plusargs("RUN_ATC_PRESSURE")) test_name="RUN_ATC_PRESSURE";
         else if($test$plusargs("RUN_ATC_STATS_CDC")) test_name="RUN_ATC_STATS_CDC";
+        else if($test$plusargs("RUN_ATC_HINT_ACCEPT")) test_name="RUN_ATC_HINT_ACCEPT";
         else if($test$plusargs("RUN_ATC_HINT_ABI")) test_name="RUN_ATC_HINT_ABI";
         else test_name="RUN_ATC_TIMER_REUSE";
         initialize();
@@ -721,6 +795,7 @@ module wppp_atc_directed_tb #(
             "RUN_ATC_MSHR":mshr(); "RUN_ATC_REPLACEMENT":replacement();
             "RUN_ATC_RANGE":range_checks(); "RUN_ATC_FLUSH":flush_checks();
             "RUN_ATC_FILL_PHASES":fill_phases(); "RUN_ATC_READY_RACE":ready_race(); "RUN_ATC_PRESSURE":pressure(); "RUN_ATC_STATS_CDC":stats_cdc_checks();
+            "RUN_ATC_HINT_ACCEPT":hint_accept();
             "RUN_ATC_HINT_ABI":hint_abi(); default:timer_reuse();
         endcase
         $display("WPPP_TEST_PASS: %s",test_name);

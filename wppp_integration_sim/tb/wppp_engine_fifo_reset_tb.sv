@@ -174,6 +174,7 @@ module wppp_engine_fifo_reset_tb;
         probe.settle();
         probe.check_write_ignored(95,probe.IMAGE | 64'h0090_0000);
         probe.check_write_ignored(63,64'h3_0000_0004);
+        probe.write_activity();
         probe.pfn_wrap();
         rst_n=0;
         probe.ok1=0; probe.abort1=0;
@@ -184,6 +185,7 @@ module wppp_engine_fifo_reset_tb;
         probe.check_read(63,0);
         probe.check_read(7,0);
         probe.check_read(95,probe.IMAGE);
+        for (int i=96;i<=104;i++) probe.check_read(i,0);
         $display("WPPP_TEST_PASS: RUN_INT_CSR64");
     endtask
     initial begin

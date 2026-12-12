@@ -12,6 +12,9 @@ module wppp_hint_snoop #(
     input  logic         rst_n,
 
     input  logic         host_awvalid,
+    input  logic         host_awready,
+    input  logic         host_wvalid,
+    input  logic         host_wready,
     input  logic [51:0]  host_awaddr,
     input  logic [511:0] host_wdata,
     input  logic [63:0]  hint_mech_addr,
@@ -21,6 +24,9 @@ module wppp_hint_snoop #(
     output logic [15:0]  hint_enq_num_of_cl,
     output logic         hint_enq_invalid,
 
+    output logic [63:0] hint_line_accepted_count,
+    output logic [63:0] hint_line_busy_drop_count,
+    output logic [63:0] hint_line_unpaired_count,
     output logic [63:0]  hint_line_drop_count,
     output logic [63:0]  hint_line_full_cycle_count,
     output logic [63:0]  hint_line_full_episode_count
@@ -35,10 +41,12 @@ module wppp_hint_snoop #(
     logic                       active_hint_unused;
     logic                       hint_page_write;
 
-    // Project integration contract: the host presents and handshakes AW and W
-    // synchronously for writes observed by this snoop. Consequently the active
-    // production logic qualifies the capture with AWVALID and samples WDATA in
-    // that cycle; it does not independently pair AXI AW and W transactions.
+    // Passive tap on the coupled, single-beat host memory bridge. The
+    // bridge shares READY between AW and W. A held address is observable
+    // for many cycles, but only a paired transfer can carry a packet.
+    logic hint_aw_fire, hint_pair_fire;
+    assign hint_aw_fire = hint_page_write && host_awready;
+    assign hint_pair_fire = hint_aw_fire && host_wvalid && host_wready;
     assign hint_enq_sel = wppp_sel;
     assign active_hint_word =
         hint_mech_data[(hint_mech_data_ptr * 64) +: 64];
@@ -61,6 +69,9 @@ module wppp_hint_snoop #(
             hint_mech_data <= '0;
             wppp_sel <= 1'b1;
             hint_line_drop_count <= '0;
+            hint_line_accepted_count <= '0;
+            hint_line_busy_drop_count <= '0;
+            hint_line_unpaired_count <= '0;
             hint_line_full_cycle_count <= '0;
             hint_line_full_episode_count <= '0;
         end else begin
@@ -77,7 +88,13 @@ module wppp_hint_snoop #(
 
             // The configured address identifies a 4 KiB hint page. Any write
             // within that page carries eight packed 64-bit hint entries.
-            if (hint_page_write) begin
+            // Preserve CSR 86: matching address-valid cycles while occupied.
+            if (hint_page_write && hint_mech_valid)
+                hint_line_drop_count <= hint_line_drop_count + 1'b1;
+            if (hint_aw_fire && !hint_pair_fire)
+                hint_line_unpaired_count <= hint_line_unpaired_count + 1'b1;
+            if (hint_pair_fire) begin
+                hint_line_accepted_count <= hint_line_accepted_count + 1'b1;
                 if (!hint_mech_valid) begin
                     hint_mech_data_ptr <= '0;
                     hint_mech_valid <= 1'b1;
@@ -86,10 +103,8 @@ module wppp_hint_snoop #(
                     hint_line_full_episode_count <=
                         hint_line_full_episode_count + 1'b1;
                 end else begin
-                    // The first version intentionally has one line of ingress
-                    // storage.  A host write that arrives while it is occupied
-                    // is discarded as one complete hint line.
-                    hint_line_drop_count <= hint_line_drop_count + 1'b1;
+                    // The eighth slot still owns the buffer on its last edge.
+                    hint_line_busy_drop_count <= hint_line_busy_drop_count + 1'b1;
                 end
             end
         end

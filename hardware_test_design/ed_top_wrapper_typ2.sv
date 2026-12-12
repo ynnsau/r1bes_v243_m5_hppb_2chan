@@ -1766,6 +1766,7 @@ logic [15:0]   hint_enq_num_of_cl_i, hint_enq_num_of_cl_o;
 logic hint_enq_invalid_i, hint_enq_valid_o;
 logic [63:0]  csr_hint_mech_addr_aclk, csr_hint_mech_addr_eclk;
 logic [63:0] hint_line_drop_count;
+logic [63:0] hint_line_accepted_count, hint_line_busy_drop_count, hint_line_unpaired_count;
 logic [63:0] hint_line_full_cycle_count;
 logic [63:0] hint_line_full_episode_count;
 
@@ -1773,7 +1774,7 @@ localparam int WPPP_STAGE_STATS = 17;
 localparam int WPPP_CSR_STATS = 26;
 logic [63:0] wppp_stage_stats [0:WPPP_STAGE_STATS-1];
 logic [63:0] wppp_stats_fast [0:WPPP_CSR_STATS-1];
-logic [63:0] wppp_stats_csr [0:WPPP_CSR_STATS]; // CSR 95 diagnostics
+logic [63:0] wppp_stats_csr [0:35]; // CSRs 69..104 including diagnostics
 logic [63:0] wppp_abort_csr, wppp_success_csr;
 logic [9:0] cxl_outstanding [0:1];
 logic [1:0] cxl_credit_fault, wppp_unmatched;
@@ -2984,6 +2985,13 @@ wppp_csr_snapshot wppp_stats_cdc_inst (
     .src_clk(ip2hdm_clk), .src_rst_n(ip2hdm_reset_n),
     .dst_clk(ip2csr_avmm_clk), .dst_rst_n(ip2csr_avmm_rstn),
     .src_stats(wppp_stats_fast), .dst_stats(wppp_stats_csr),
+    .hint_accepted(hint_line_accepted_count), .hint_busy_drops(hint_line_busy_drop_count),
+    .hint_unpaired(hint_line_unpaired_count),
+    // WPPP has data waiting at each final merge. VALID and READY below
+    // are observed on the physical side and include migration traffic.
+    .write_queued({wppp_axi1_ports.wvalid, wppp_axi0_ports.wvalid}),
+    .write_valid({axi1_ports.wvalid, axi0_ports.wvalid}),
+    .write_ready({axi1_ports.wready, axi0_ports.wready}),
     .success0(prefetch_ok_cnt_0), .success1(prefetch_ok_cnt_1),
     .abort0(prefetch_abt_cnt_0), .abort1(prefetch_abt_cnt_1),
     .outstanding0(cxl_outstanding[0]), .outstanding1(cxl_outstanding[1]),
@@ -3079,6 +3087,9 @@ afu_top afu_top_inst
     .hint_enq_address(hint_enq_address_i),
     .hint_enq_num_of_cl(hint_enq_num_of_cl_i),
     .hint_enq_invalid(hint_enq_invalid_i),
+    .hint_line_accepted_count(hint_line_accepted_count),
+    .hint_line_busy_drop_count(hint_line_busy_drop_count),
+    .hint_line_unpaired_count(hint_line_unpaired_count),
     .hint_line_drop_count(hint_line_drop_count),
     .hint_line_full_cycle_count(hint_line_full_cycle_count),
     .hint_line_full_episode_count(hint_line_full_episode_count),

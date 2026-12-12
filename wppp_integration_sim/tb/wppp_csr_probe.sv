@@ -8,7 +8,9 @@ module wppp_csr_probe (
     bit csr_clk, read, write, migrate;
     always #3.93 csr_clk=!csr_clk;
     logic [63:0] stats[0:25];
-    wire [63:0] exported[0:26], abort_sum, success_sum, result_data;
+    bit [1:0] queued, write_valid, write_ready;
+    bit [63:0] accepted, dropped, unpaired;
+    wire [63:0] exported[0:35], abort_sum, success_sum, result_data;
     logic [63:0] ok1, abort1;
     logic [9:0] outstanding0, outstanding1;
     logic [1:0] faults;
@@ -20,6 +22,8 @@ module wppp_csr_probe (
         .src_stats(stats),.abort0(abort_count),.abort1(abort1),
         .success0(ok_count),.success1(ok1),.outstanding0,.outstanding1,
         .unmatched({1'b0,unmatched}),.credit_fault(faults),
+        .hint_accepted(accepted),.hint_busy_drops(dropped),.hint_unpaired(unpaired),
+        .write_queued(queued),.write_valid,.write_ready,
         .dst_stats(exported),.abort_sum,.success_sum
     );
     ex_default_csr_top csr(
@@ -60,6 +64,37 @@ module wppp_csr_probe (
     endtask
     task automatic settle;
         repeat(100) @(negedge clk);
+    endtask
+    task automatic write_activity;
+        // High bits, byte-enable reads and writes to the read-only extension.
+        @(negedge clk);
+        accepted=64'h1_0000_0007; dropped=64'h1_0000_0001; unpaired=64'hface_8765_1234_0004;
+        force telemetry.write_monitor[0].transfers=64'hffff_ffff;
+        #0.1;
+        release telemetry.write_monitor[0].transfers;
+        // All 64 combinations of queued/valid/ready on the two ports.
+        for(int i=0;i<64;i++) begin
+            {queued,write_valid,write_ready}=6'(i);
+            @(negedge clk);
+        end
+        // Different totals per port expose swapped wiring.
+        queued=2'b01; write_valid=2'b10; write_ready=2'b01;
+        repeat(5) @(negedge clk);
+        queued=0; write_ready=2'b10;
+        repeat(3) @(negedge clk);
+        write_ready=0; write_valid=0;
+        settle();
+        check_write_ignored(96,accepted);
+        check_read(97,dropped);
+        check_read(98,64'h1_0000_000f);
+        check_read(99,16);
+        check_read(100,13);
+        check_read(101,19);
+        check_read(102,21);
+        check_read(103,8);
+        check_read(104,64'hface_8765_0000_0000,8'hf0);
+        check_write_ignored(104,unpaired);
+        accepted=0; dropped=0; unpaired=0;
     endtask
     task automatic pfn_wrap;
         // Prime only the counter. Drive the actual buffer to overflow twice.

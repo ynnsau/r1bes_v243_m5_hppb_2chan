@@ -36,16 +36,50 @@ window.
 | 83 | `0x298` | `WPPP_ATC_DECODED_FIFO_FULL_EPISODES` | Output, RO | Transitions into the decoded-FIFO-full condition. |
 | 84 | `0x2a0` | `WPPP_ATC_TIMER_FULL_EPISODES` | Output, RO | Transitions into the timer-slot-full condition. |
 | 85 | `0x2a8` | `WPPP_ATC_MSHR_OCCUPANCY` | Output, RO | Packed current MSHR occupancy and lifetime high-water mark; see the field table below. |
-| 86 | `0x2b0` | `WPPP_HINT_LINE_DROP_COUNT` | Output, RO | Complete 512-bit host hint lines dropped because the one-line snoop buffer was occupied. |
+| 86 | `0x2b0` | `WPPP_HINT_LINE_DROP_COUNT` | Output, RO | Matching AWVALID cycles while the snoop is occupied, including stalled cycles. Use CSR 97 for accepted packet drops. |
 | 87 | `0x2b8` | `WPPP_ENGINE0_FIFO_DROP_COUNT` | Output, RO | Translated fragments rejected at WPPP engine 0's ingress FIFO. Under the ready/valid integration this should remain zero. |
 | 88 | `0x2c0` | `WPPP_ENGINE1_FIFO_DROP_COUNT` | Output, RO | Translated fragments rejected at WPPP engine 1's ingress FIFO. Under the ready/valid integration this should remain zero. |
 | 89 | `0x2c8` | `WPPP_HINT_LINE_FULL_CYCLES` | Output, RO | 400 MHz cycles for which the one-line hint snoop buffer was occupied. |
 | 90 | `0x2d0` | `WPPP_ENGINE0_FIFO_FULL_CYCLES` | Output, RO | 400 MHz cycles for which engine 0's ingress FIFO reported full. |
 | 91 | `0x2d8` | `WPPP_ENGINE1_FIFO_FULL_CYCLES` | Output, RO | 400 MHz cycles for which engine 1's ingress FIFO reported full. |
-| 92 | `0x2e0` | `WPPP_HINT_LINE_FULL_EPISODES` | Output, RO | Occupancy episodes of the one-line hint snoop buffer. |
+| 92 | `0x2e0` | `WPPP_HINT_LINE_FULL_EPISODES` | Output, RO | Captured packets that entered the one-line snoop buffer. |
 | 93 | `0x2e8` | `WPPP_ENGINE0_FIFO_FULL_EPISODES` | Output, RO | Transitions into engine 0 FIFO full. |
 | 94 | `0x2f0` | `WPPP_ENGINE1_FIFO_FULL_EPISODES` | Output, RO | Transitions into engine 1 FIFO full. |
 | 95 | `0x2f8` | `WPPP_DIAGNOSTICS` | Output, RO | Image configuration, sampled shared read credits in use, and sticky faults. |
+| 96 | `0x300` | `WPPP_HINT_ACCEPTED` | Output, RO | Hint-page packets transferred on both AW and W, including busy drops. |
+| 97 | `0x308` | `WPPP_HINT_BUSY_DROPS` | Output, RO | Accepted hint packets discarded while the unpacker was occupied. |
+| 98 | `0x310` | `PORT0_W_TRANSFERS` | Output, RO | Port 0 physical W handshakes. |
+| 99 | `0x318` | `PORT0_W_STALL_CYCLES` | Output, RO | Port 0 WVALID with WREADY low. |
+| 100 | `0x320` | `PORT0_W_UNUSED_READY` | Output, RO | Port 0 WREADY with no physical WVALID while WPPP offers data. |
+| 101 | `0x328` | `PORT1_W_TRANSFERS` | Output, RO | Port 1 physical W handshakes. |
+| 102 | `0x330` | `PORT1_W_STALL_CYCLES` | Output, RO | Port 1 WVALID with WREADY low. |
+| 103 | `0x338` | `PORT1_W_UNUSED_READY` | Output, RO | Port 1 WREADY with no physical WVALID while WPPP offers data. |
+| 104 | `0x340` | `WPPP_HINT_UNPAIRED_AW` | Output, RO | Accepted hint-page AW without a same-cycle W transfer. Expected zero. |
+
+## Build A bandwidth checks
+
+The host memory bridge couples AW and W on a shared ready signal. The
+passive channel-0 snooper requires both handshakes on the same clock to
+accept a packet. A matching AW handshake without a W handshake increments
+104 and contributes no packet. The eighth lane still occupies the buffer
+on its last clock. An accepted write while busy drops as a whole packet.
+
+Take differences of settled 64-bit readings before and after the workload.
+After the input and write queues drain, wait for the counters to stabilize
+across several snapshots. Check that `Δ96 = Δ92 + Δ97` and `Δ104 = 0`.
+For an exact-count sender also compare Δ96 to the host packet total. CSR 76
+counts individual decoded hint drops downstream of the packet buffer.
+
+The W monitors sample the shared physical ports. The queued condition is
+the corresponding WPPP NCP WVALID at the input of the final merge. The
+monitors register each event for one cycle before incrementing. With no
+HPPB or address-list writes, expect `Δ98 + Δ101 = Δ63` after drain. Stalls
+measure endpoint backpressure. Unused READY counts opportunities to study
+in arbitration, including cycles when the address is still pending.
+Successful W beats do not establish B completion or CPU cache residency.
+
+The CSR 95 layout remains version 1. Identify Build A using the fit receipt
+before accessing 96–104. The earlier 2 GiB N+9 image has only 96 registers.
 
 ## CSR 95 diagnostics
 
@@ -101,7 +135,7 @@ inside the coherent statistics snapshot:
 
 - All counters are unsigned 64-bit values and wrap modulo 2^64. They clear
   only on the corresponding power-on reset; an ATC flush never clears them.
-- CSRs 62, 63 and 69 through 95 share one source snapshot. The two engines
+- CSRs 62, 63 and 69 through 104 share one source snapshot. The two engines
   now count independently at 64 bits. The CSR domain adds the sampled port
   values modulo 2^64. Read each register as one 64-bit word and subtract
   modulo 2^64 for these images. Older images can wrap at each 32-bit source.
@@ -182,7 +216,7 @@ WPPP, HPPB and the address-list reader share this limit. Each accepted response,
 including an error, frees one credit. At the limit an active warm hint keeps its
 next cacheline until read issue resumes. The engine throttles replies at 252 used
 push-write slots. During sustained pressure, CSR 76 counts new decoded hints
-dropped at the 32-entry input FIFO and CSR 86 counts whole host hint lines
+dropped at the 32-entry input FIFO and CSR 97 counts whole host hint lines
 dropped by the occupied unpacker. See the [credit-pressure regression](../wppp_integration_sim/README.md).
 
 The hint region remains one 4 KiB page and no process ID is carried. Regions

@@ -105,7 +105,7 @@ import mig_params::*;
     output logic [63:0] csr_wppp_translation_offset,
     output logic        csr_wppp_flush_toggle,
     input  logic [63:0] wppp_translation_status,
-    input  logic [63:0] wppp_translation_stats [0:26]
+    input  logic [63:0] wppp_translation_stats [0:35]
 );
 
 //CSR block

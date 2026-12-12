@@ -87,10 +87,14 @@ ATC integration and directed test targets.
 ## Explicit Contracts
 
 - Host-originated writes present AW and W together and both handshakes complete
-  in the same clock cycle. The production hint snoop relies on this project
-  contract: it qualifies on AWVALID and samples WDATA in that cycle.
-  Independently timed host AW/W writes are outside this integration scope; the
-  WPPP-generated NCP path still uses its production AW-then-W sequence.
+  in the same clock cycle. The snoop captures only on the paired handshake.
+  The WPPP-generated NCP path supports independent AW and W stalls.
+  `RUN_INT_ATC_HELD_HINT` holds a cold write for 19 clocks and a warm
+  write for 38 clocks. It checks two captures and four exact output lines.
+  `RUN_ATC_HINT_ACCEPT` checks 400 transactions against an eight-slot
+  reference queue, including identical requests, long stalls, unrelated
+  pages, unpaired addresses, busy drops and reset during serialization.
+  `RUN_INT_CSR64` also checks counters 96–104 across the clock boundary.
 - A write anywhere in the configured 4 KiB hint page carries eight packed
   `{14-bit cacheline count, 50-bit address}` entries.
 - WPPP database reads originate on the device side and reach the fake MC.
