@@ -1,6 +1,6 @@
 # WPPP Engineering Handoff
 
-Last updated: 2026-10-15 local time.
+Updated December 12, 2026.
 
 This is the dense implementation reference for the current WPPP hardware. It
 is not the issue ledger or proof that a particular run passed. See
@@ -9,10 +9,9 @@ is not the issue ledger or proof that a particular run passed. See
 ## Very Short Summary
 
 The production top instantiates two `wppprefetch_rw_pipeline_v2` engines, one
-per HDM channel. Software supplies up to eight packed hints by writing a
-configured hint-mechanism page. The AFU unpacks one 64-bit hint per cycle and
-advances the engine selector for every physical slot. Each nonzero-count slot
-contains a 48-bit userspace VA and requests a contiguous sequence of 64-byte
+per HDM channel. Each 64-byte hint-page write supplies eight VA/count slots
+or sixteen feature IDs. The AFU advances the engine selector for every
+physical slot. Each valid slot yields a 48-bit VA and a count of 64-byte
 cachelines. A translation stage splits it by 4 KiB page, looks up a banked
 cache, and passes only translated PA fragments inside the configured PA range.
 An engine reads each accepted line using a device-biased AXI request, maps its
@@ -27,10 +26,10 @@ a software-visible buffer.
 
 | Stage | Active source | Contract |
 | --- | --- | --- |
-| Hint snoop | `common/prefetch/wppp_hint_snoop.sv`, instantiated by `common/afu/afu_top.sv` | On a channel-0 write-address match within the configured 4 KiB hint page, captures one 512-bit line, emits eight decoded slots, and counts an overlapping line write as a drop. |
+| Hint snoop | `common/prefetch/wppp_hint_snoop.sv`, instantiated by `common/afu/afu_top.sv` | On a channel-0 write-address match within the configured 4 KiB hint page, captures one 512-bit line, decodes eight or sixteen slots, and counts an overlapping line write as a drop. |
 | Translation front end | `common/prefetch/wppp_translation_stage.sv` | Queues valid hints, splits at 4 KiB, coalesces misses for 440-cycle service, checks translated PA fragments, and holds a hit until the selected engine FIFO is ready. |
 | Translation cache | `common/prefetch/wppp_translation_cache*.sv` | Four banks x 16K sets x eight ways, per-set RR, generated RAM, and a 16K-cycle POR/CSR row sweep. HPPB is disconnected. |
-| Top integration | `ed_top_wrapper_typ2.sv` | Selects production 48/16 translation mode; enables WPPP with `csr_prefetch_interval[31]`; arbitrates the two engines with HPPB only at the final AXI layer. |
+| Top integration | `ed_top_wrapper_typ2.sv` | Synchronizes the table configuration, enables WPPP with `csr_prefetch_interval[31]` and arbitrates the two engines with HPPB at the final AXI layer. |
 | Read issue | `common/prefetch/wppp_hb_req.sv` | Queues packed hints, transfers each FIFO head into an active context, expands it into 64-byte reads, and allocates a rotating 10-bit request ID when AR handshakes. |
 | Address ownership | `common/prefetch/wppp_lut.sv` | Tracks 1024 valid IDs and stores ID-to-address mappings in `w4096_d64`; a response clears its valid bit. |
 | Read response | `common/prefetch/wppp_hb_resp.sv` | Throttles R at 252 queued writes, looks up `rid[9:0]`, and pipelines valid response payload plus recovered address. |
@@ -43,7 +42,9 @@ not instantiated by the active top.
 
 ## Hint and Address Contract
 
-A packed hint is:
+[FID1](docs/WPPP_ATC_CSR.md#merci-feature-ids) maps each nonzero 32-bit ID
+to a row of 1–16 cache lines with a programmable upper bound. This mode
+shares the same ATC. The default packet uses eight records with this layout.
 
 ```text
 bits [63:16]  virtual byte address VA[47:0], 64-byte aligned

@@ -102,6 +102,9 @@ import mig_params::*;
     output logic [63:0] csr_hint_mech_addr,
     output logic [63:0] csr_hppb_snoop_addr,
 
+    output logic        csr_wppp_feature_mode,
+    output logic [63:0] csr_wppp_feature_base,
+    output logic [63:0] csr_wppp_feature_row,
     output logic [63:0] csr_wppp_translation_offset,
     output logic        csr_wppp_flush_toggle,
     input  logic [63:0] wppp_translation_status,
@@ -177,6 +180,9 @@ import mig_params::*;
     //    .hb_stall_cnt(hb_stall_cnt) // for prefetch read write module, the reset amount
         .csr_hint_mech_addr(csr_hint_mech_addr),
         .csr_hppb_snoop_addr(csr_hppb_snoop_addr),
+        .csr_wppp_feature_mode(csr_wppp_feature_mode),
+        .csr_wppp_feature_base(csr_wppp_feature_base),
+        .csr_wppp_feature_row(csr_wppp_feature_row),
         .csr_wppp_translation_offset(csr_wppp_translation_offset),
         .csr_wppp_flush_toggle(csr_wppp_flush_toggle),
         .wppp_translation_status(wppp_translation_status),

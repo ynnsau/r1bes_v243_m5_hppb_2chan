@@ -21,7 +21,8 @@ make quartus-ip-check
 SRUN_ACCOUNT=def WPPP_SIM_CPUS=12 WPPP_SIM_MEMORY=40G tools/run_spr5.sh simulation sim-validate
 ```
 
-The original pair covered **112 cases**. Build A covers **114 cases** and the workflow unit tests. Check all suites,
+The original pair covered **112 cases**. Build A covered **114 cases**.
+The FID1 gate adds the two feature-ID tests for **116 cases** plus the workflow unit tests. Check all suites,
 then commit and push the tested revision. Verify the remote SHA. Use the
 matching validated checkout for the fit, with private Quartus outputs.
 Submit each branch only once.

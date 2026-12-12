@@ -77,6 +77,9 @@ module afu_top#(
     output ed_mc_axi_if_pkg::t_from_mc_axi4  [MC_CHANNEL-1:0] iafu2cxlip_from_mc_axi4,
 
     input logic [63:0]  hint_mech_addr, // single uncacheable entry
+    input logic         feature_mode,
+    input logic [63:0]  feature_base,
+    input logic [63:0]  feature_row,
     output logic hint_enq_sel,          // used to select the wppp hint queue, if 0, write goes to hint_q_0, if 1, write goes to hint_q_1
     output logic [63:0] hint_enq_address,
     output logic [15:0] hint_enq_num_of_cl,
@@ -175,6 +178,7 @@ wppp_hint_snoop wppp_hint_snoop_inst (
     .host_awaddr(cxlip2iafu_to_mc_axi4[0].awaddr[51:0]),
     .host_wdata(cxlip2iafu_to_mc_axi4[0].wdata),
     .hint_mech_addr(hint_mech_addr),
+    .feature_mode, .feature_base, .feature_row,
     .hint_enq_sel(hint_enq_sel),
     .hint_enq_address(hint_enq_address),
     .hint_enq_num_of_cl(hint_enq_num_of_cl),

@@ -3,7 +3,9 @@
 // byte masks with unrelated clock edges. The parent generates engine events.
 module wppp_csr_probe (
     input logic clk, rst_n, unmatched,
-    input logic [63:0] ok_count, abort_count
+    input logic [63:0] ok_count, abort_count,
+    output wire feature_mode,
+    output wire [63:0] feature_base, feature_row, translation_offset
 );
     bit csr_clk, read, write, migrate;
     always #3.93 csr_clk=!csr_clk;
@@ -16,6 +18,7 @@ module wppp_csr_probe (
     logic [1:0] faults;
     logic [21:0] address;
     logic [7:0] mask;
+    logic [63:0] write_data = '1;
     wire valid, waitrequest;
     wppp_csr_snapshot telemetry(
         .src_clk(clk),.src_rst_n(rst_n),.dst_clk(csr_clk),.dst_rst_n(rst_n),
@@ -29,12 +32,14 @@ module wppp_csr_probe (
     ex_default_csr_top csr(
         .csr_avmm_clk(csr_clk),.csr_avmm_rstn(rst_n),.csr_avmm_waitrequest(waitrequest),
         .csr_avmm_readdata(result_data),.csr_avmm_readdatavalid(valid),
-        .csr_avmm_writedata('1),.csr_avmm_poison(1'b0),.csr_avmm_address(address),
+        .csr_avmm_writedata(write_data),.csr_avmm_poison(1'b0),.csr_avmm_address(address),
         .csr_avmm_write(write),.csr_avmm_read(read),.csr_avmm_byteenable(mask),
         .afu_clk(clk),.cxlip2iafu_read_eclk_chan0(1'b0),.cxlip2iafu_read_eclk_chan1(1'b0),
         .cxlip2iafu_write_eclk_chan0(1'b0),.cxlip2iafu_write_eclk_chan1(1'b0),
         .page_mig_addr_en(migrate),.page_mig_addr('0),
         .prefetch_abt_cnt(abort_sum),.prefetch_ok_cnt(success_sum),
+        .csr_wppp_feature_mode(feature_mode),.csr_wppp_feature_base(feature_base),
+        .csr_wppp_feature_row(feature_row),.csr_wppp_translation_offset(translation_offset),
         .wppp_translation_status(64'd5),.wppp_translation_stats(exported)
     );
     localparam logic [63:0] IMAGE = {16'h5750,8'd1,8'd2,4'd4,
@@ -54,13 +59,42 @@ module wppp_csr_probe (
         read=0; mask='1;
         @(negedge csr_clk);
     endtask
-    task automatic check_write_ignored(input int index, input logic [63:0] expected);
+    task automatic wr(input int index, input logic [63:0] value, input logic [7:0] enables=8'hff);
         @(negedge csr_clk);
+        write_data=value; mask=enables;
         address=22'(index*8); write=1;
         do @(negedge csr_clk); while(waitrequest);
-        write=0;
+        write=0; mask='1;
         @(negedge csr_clk);
+    endtask
+    task automatic check_write_ignored(input int index, input logic [63:0] expected);
+        wr(index,'1);
         check_read(index,expected);
+    endtask
+    task automatic configure_ids(input logic [63:0] base, delta, layout);
+        check_read(105,64'h46494431_00000000);
+        check_read(106,0);
+        check_read(107,0);
+        wr(60,0);
+        wr(66,delta);
+        wr(106,base,8'h0f);
+        wr(106,base,8'hf0);
+        wr(107,layout,8'hf0);
+        wr(107,layout,8'h0f);
+        wr(105,'1,8'hfe);
+        check_read(105,64'h46494431_00000000);
+        wr(105,'1);
+        wr(60,64'h80000000);
+        // All configuration fields must stay locked while admission is on.
+        wr(105,0);
+        wr(106,0);
+        wr(107,0);
+        check_read(105,64'h46494431_00000001);
+        check_read(106,base);
+        check_read(107,layout);
+        check_read(66,delta);
+        if ({feature_mode,feature_base,feature_row,translation_offset} !== {1'b1,base,layout,delta})
+            $fatal(1,"FID1 CSR wiring");
     endtask
     task automatic settle;
         repeat(100) @(negedge clk);

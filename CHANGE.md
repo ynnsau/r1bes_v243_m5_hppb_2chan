@@ -4,6 +4,19 @@ Reverse-chronological outcomes for WPPP source, verification, and workflow
 changes. Open issue state belongs in `BUG.md`; detailed test contracts belong
 in the relevant simulation README.
 
+## 2026-12-12
+
+### MERCI feature-ID packets on the 2 GiB N+9 ATC
+
+[CSRs 105–107](docs/WPPP_ATC_CSR.md#merci-feature-ids) enable a packet of
+sixteen unsigned feature IDs and set the virtual row-zero address, table
+bound and fixed row size. Sizes 1 through 16 cache lines use two registered
+partial products. The reset format remains eight VA/count records. Both
+formats use the original VA-to-PA offset, caches, FIFOs, engines and credits.
+
+The [two added simulation cases](wppp_integration_sim/README.md#explicit-contracts)
+cover the decoder and a cold/warm replay with the CSR slave and both engines.
+
 ## 2026-12-11
 
 ### Build A on the 2 GiB N+9 ATC

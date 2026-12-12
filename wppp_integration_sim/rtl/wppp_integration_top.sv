@@ -19,6 +19,9 @@ module wppp_integration_top #(
     axi_ports.aw_req cxl_wppp1_w_ch,
 
     input logic [63:0] hint_mech_addr,
+    input logic         feature_mode,
+    input logic [63:0]  feature_base,
+    input logic [63:0]  feature_row,
     input logic [63:0] cxl_start_pa,
     input logic [33:0] address_lower,
     input logic [33:0] address_span,
@@ -75,6 +78,7 @@ module wppp_integration_top #(
         .host_awaddr(host_cxl_w_ch.awaddr[51:0]),
         .host_wdata(host_cxl_w_ch.wdata),
         .hint_mech_addr(hint_mech_addr),
+        .feature_mode, .feature_base, .feature_row,
         .hint_enq_sel(hint_enq_sel_i),
         .hint_enq_address(hint_enq_address_i),
         .hint_enq_num_of_cl(hint_enq_num_of_cl_i),

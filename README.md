@@ -15,7 +15,7 @@ the [documentation map](docs/README.md) before adding debug notes.
 host write to configured hint page
         |
         v
-afu_top / wppp_hint_snoop: unpack eight {VA[47:0], 16-bit count} slots
+afu_top / wppp_hint_snoop: unpack eight VA/count slots or sixteen feature IDs
         |
         v
 wppp_translation_stage: 4 KiB split -> banked cache -> delayed fill -> PA guard
@@ -33,6 +33,11 @@ ID-to-address LUT -> response pipeline -> NCP writeback to the same address
                               v
                        CXL/HDM channels 0 and 1
 ```
+
+On this branch [CSR 105 selects the command format](docs/WPPP_ATC_CSR.md#merci-feature-ids).
+The reset default is eight VA/count hints. MERCI can send two queries per
+64-byte packet with up to eight 32-bit feature IDs per query. CSRs 106–107
+describe one embedding table. CSR 66 retains the global VA-to-PA offset.
 
 The active implementation adds a 2 GiB, four-bank, eight-way
 translation cache in front of two `wppprefetch_rw_pipeline_v2` instances. A

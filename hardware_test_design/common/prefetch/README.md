@@ -7,7 +7,7 @@ v2 WPPP read/push pipeline.
 ## Active Hierarchy
 
 ```text
-wppp_hint_snoop                 (48/16 CMD-P hint decode and one-line ingress buffer)
+wppp_hint_snoop                 (VA/count or feature-ID decode and one-line ingress buffer)
 wppp_translation_stage         (FIFO, page splitter, MSHR, delay, PA guard)
   +-- fifo_81b_32d             (81-bit decoded-hint FIFO, depth 32)
   +-- wppp_translation_cache   (4 banks x 16K sets x 8 ways)
@@ -27,7 +27,7 @@ wppprefetch_rw_pipeline_v2
 ```
 
 `ed_top_wrapper_typ2.sv` instantiates the pipeline hierarchy twice. The AFU
-hint snoop advances the selector through all eight physical slots, including
+hint snoop advances the selector through all eight or sixteen physical slots, including
 unused slots. The selector also flips at each line capture. The translation stage retains that selector on every page
 fragment. HPPB remains a separate AXI client at the final arbiters, but HPPB
 migration state has no connection to WPPP hint lookup or cache insertion.
@@ -38,9 +38,9 @@ migration state has no connection to WPPP hint lookup or cache insertion.
   response, and NCP stages. The filter is bypassed and `NCP_PIPE_ON` is one.
 - `wppp_hint_snoop.sv`: AFU integration block extracted from `afu_top.sv`.
   A write in the configured 4 KiB hint page captures one 512-bit line and
-  emits its eight packed 64-bit slots on consecutive cycles. Its production
-  decoder implements the 48/16 format below. The buffer is one line deep; a
-  matching host write while occupied is dropped and counted.
+  emits one slot per cycle. ID mode pipelines the slot selection, two
+  16-by-5-bit partial products, their sum and the row base addition.
+  The buffer holds one packet. Matching writes while busy drop and count.
 - `wppp_translation_stage.sv`: queues decoded records in the generated
   registered show-ahead `fifo_81b_32d`, splits them at 4 KiB boundaries, looks
   up each VPN, models miss service with a 32-set/8-way MSHR and 440-cycle
@@ -113,7 +113,9 @@ migration state has no connection to WPPP hint lookup or cache insertion.
 
 ## Translation-Cache Hint Contract
 
-The production 64-bit software hint record is:
+[Feature mode](../../../docs/WPPP_ATC_CSR.md#merci-feature-ids) expands up to
+sixteen nonzero IDs into VA/count records. The reset-default packet supplies
+eight records directly using this layout.
 
 ```text
 63                                               16 15            0
@@ -202,7 +204,7 @@ The production 64-bit software hint record is:
 
 ## WPPP-Specific CSR Map
 
-The CSR file has 105 entries. Build A adds read-only counters 96 through 104.
+The CSR file has 108 entries. Build A added read-only counters 96 through 104.
 CSR 67 is a write-one event implemented as a clock-domain-crossing toggle. See [`../../../docs/WPPP_ATC_CSR.md`](../../../docs/WPPP_ATC_CSR.md)
 for the per-register direction, bit fields, counter semantics, and software
 programming sequence.
@@ -222,6 +224,7 @@ programming sequence.
 | 96–97 | Paired hint-page transfers and accepted packets dropped while busy |
 | 98–100, 101–103 | Physical port 0 and 1 W transfers, stall cycles and unused ready cycles with WPPP data waiting |
 | 104 | Accepted hint addresses missing a concurrent W transfer |
+| 105–107 | FID1 format select, table VA, maximum ID and fixed row length |
 
 The emulator processes all page fragments of one hint to completion. A
 future option is page-boundary time slicing: after completing one page

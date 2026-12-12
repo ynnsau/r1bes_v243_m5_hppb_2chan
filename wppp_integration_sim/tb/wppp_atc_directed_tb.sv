@@ -641,8 +641,12 @@ module wppp_atc_directed_tb #(
     logic snoop_monitor=0, packed_monitor=0;
     logic [63:0] snoop_addresses[$];
     logic [15:0] snoop_counts[$];
+    logic snoop_ports[$];
+    bit feature_mode;
+    logic [63:0] feature_base=0, feature_row=0;
     int snoop_invalids=0,packed_valids=0;
     wppp_hint_snoop snoop (
+        .feature_mode, .feature_base, .feature_row,
         .clk(clk),.rst_n(rst_n),.host_awvalid(snoop_awvalid),.host_awaddr(snoop_awaddr),
         .host_awready(snoop_awready),.host_wvalid(snoop_wvalid),.host_wready(snoop_wready),
         .host_wdata(snoop_wdata),.hint_mech_addr(64'h90000000),
@@ -653,6 +657,7 @@ module wppp_atc_directed_tb #(
         .hint_line_drop_count(snoop_drops),.hint_line_full_cycle_count(snoop_full),
         .hint_line_full_episode_count(snoop_episodes));
     wppp_hint_snoop #(.PACKED_HINT_FORMAT(1)) packed_snoop (
+        .feature_mode(1'b0), .feature_base('0), .feature_row('0),
         .clk(clk),.rst_n(rst_n),.host_awvalid(snoop_awvalid),.host_awaddr(snoop_awaddr),
         .host_awready(snoop_awready),.host_wvalid(snoop_wvalid),.host_wready(snoop_wready),
         .host_wdata(snoop_wdata),.hint_mech_addr(64'h90000000),
@@ -663,7 +668,11 @@ module wppp_atc_directed_tb #(
     always @(posedge clk) begin
         if(snoop_monitor) begin
             if(snoop_invalid) snoop_invalids++;
-            if(snoop_address!=0) begin snoop_addresses.push_back(snoop_address); snoop_counts.push_back(snoop_count); end
+            if(snoop_address!=0) begin
+                snoop_addresses.push_back(snoop_address);
+                snoop_counts.push_back(snoop_count);
+                snoop_ports.push_back(snoop_sel);
+            end
         end
         if(packed_monitor && packed_address!=0) begin
             check(!packed_invalid && packed_address==64'h20000000 && packed_count==16'd128,
@@ -675,6 +684,105 @@ module wppp_atc_directed_tb #(
         @(negedge clk); snoop_awvalid=1; snoop_awaddr=address; snoop_wdata=data;
         @(negedge clk); snoop_awvalid=0;
     endtask
+    task automatic feature_ids;
+        logic [511:0] packet;
+        logic [63:0] expected_addr[$], expected_count[$], base;
+        logic expected_port[$];
+        logic [31:0] fid, limit;
+        int invalids, rows, packets;
+        invalids=0; packets=0;
+        snoop_monitor=1; feature_mode=1;
+        // Issue at the earliest free edge, changing the configuration on
+        // every capture. Include carries between halves of the multiplier.
+        for (int p=0; p<256; p++) begin
+            rows = 1+p%16;
+            limit = p<16 ? 32'hffffffff : 32'hc0000000;
+            base = 64'h12_0000_0040 + 64'hfffc0*p;
+            feature_base=base;
+            feature_row={limit,32'(rows)};
+            for (int lane=0;lane<16;lane++) begin
+                case (lane)
+                    0: fid=1;
+                    1: fid=0;
+                    2: fid=32'h0000ffff;
+                    3: fid=32'h00010000;
+                    4: fid=32'h8000ffff;
+                    5: fid=32'hffffffff;
+                    6: fid=32'h11111111;
+                    7: fid=32'h11111111;
+                    15: fid=limit;
+                    default: fid=32'h73102517*p+32'h9e3779b9*lane;
+                endcase
+                packet[lane*32+:32]=fid;
+                if (fid>limit) invalids++;
+                else if (fid!=0) begin
+                    expected_addr.push_back(base + 64'(fid)*rows*64);
+                    expected_count.push_back(rows);
+                    expected_port.push_back(p[0]^lane[0]);
+                end
+            end
+            snoop_awvalid=1; snoop_awaddr=52'h90000fc0; snoop_wdata=packet;
+            cycles(1); packets++;
+            feature_base='1; feature_row=0; snoop_wdata='0;
+            snoop_awvalid=0;
+            cycles(15);
+            snoop_awvalid=1; // accepted on the last occupied edge, always dropped
+            cycles(1);
+            snoop_awvalid=0;
+        end
+        cycles(6);
+        check(snoop_addresses.size()==expected_addr.size() && snoop_invalids==invalids,
+              "ID16 accepted/invalid feature totals");
+        foreach (expected_addr[i]) begin
+            check(snoop_addresses[i]===expected_addr[i] && snoop_counts[i]===expected_count[i] &&
+                  snoop_ports[i]===expected_port[i], "ID16 address, row length or engine");
+        end
+        check(snoop_full==16*packets && snoop_accepted==2*packets &&
+              snoop_episodes==packets && snoop_busy_drops==packets,
+              "ID16 busy accounting or packet spacing");
+        // Bad configuration rejects only nonzero slots. Zero leaves a hole.
+        for (int c=0;c<9;c++) begin
+            feature_base=64'h10000000; feature_row={32'd1,32'd4};
+            case (c)
+                0: feature_base=0;
+                1: feature_base[0]=1;
+                2: feature_base[48]=1;
+                3: feature_row[31:0]=0;
+                4: feature_row[31:0]=17;
+                5: feature_row[31:0]=33;
+                6: feature_row[31]=1;
+                7: feature_row[63:32]=0;
+                8: feature_base=64'h0000_ffff_ffff_ff00;
+            endcase
+            snoop_write(52'h90000000, {32'd1,448'b0,32'd1});
+            cycles(22);
+            invalids+=2;
+            check(snoop_addresses.size()==expected_addr.size() && snoop_invalids==invalids,
+                  "ID16 bad table configuration, ID bound, padding or VA overflow");
+        end
+        // Switch formats with an ID still in flight. A direct hint cannot
+        // overtake the pending last row, even if software changes mode early.
+        feature_base=64'h20000000; feature_row={32'd10,32'd3};
+        snoop_write(52'h90000000, {32'd10,480'b0});
+        cycles(16); feature_mode=0;
+        packet={448'b0,48'h10000000,16'd9};
+        snoop_write(52'h90000000,packet);
+        cycles(5);
+        snoop_write(52'h90000000,packet);
+        cycles(12);
+        check(snoop_busy_drops==packets+1 && snoop_addresses.size()==expected_addr.size()+2 &&
+              snoop_addresses[$-1]==64'h20000780 && snoop_counts[$-1]==3 &&
+              snoop_addresses[$]==64'h10000000 && snoop_counts[$]==9,
+              "ID16 return to VA/count mode");
+        // Clear a packet between its first lane and arithmetic writeback.
+        feature_mode=1;
+        snoop_write(52'h90000000, {16{32'd1}});
+        cycles(3); rst_n=0; cycles(3); rst_n=1; cycles(24);
+        check(snoop_accepted==0 && snoop_full==0 && snoop_invalids==invalids &&
+              snoop_addresses.size()==expected_addr.size()+2, "ID16 stale hint after reset");
+        $display("FID1 rows=%0d invalid=%0d packets=%0d",expected_addr.size(),invalids,packets);
+    endtask
+
     // Drive one complete, single-beat transaction while the bridge stalls.
     // Compare with an independent one-line buffer draining eight slots.
     task automatic hint_accept;
@@ -782,6 +890,7 @@ module wppp_atc_directed_tb #(
         else if($test$plusargs("RUN_ATC_READY_RACE")) test_name="RUN_ATC_READY_RACE";
         else if($test$plusargs("RUN_ATC_PRESSURE")) test_name="RUN_ATC_PRESSURE";
         else if($test$plusargs("RUN_ATC_STATS_CDC")) test_name="RUN_ATC_STATS_CDC";
+        else if($test$plusargs("RUN_ATC_FEATURE_IDS")) test_name="RUN_ATC_FEATURE_IDS";
         else if($test$plusargs("RUN_ATC_HINT_ACCEPT")) test_name="RUN_ATC_HINT_ACCEPT";
         else if($test$plusargs("RUN_ATC_HINT_ABI")) test_name="RUN_ATC_HINT_ABI";
         else test_name="RUN_ATC_TIMER_REUSE";
@@ -795,6 +904,7 @@ module wppp_atc_directed_tb #(
             "RUN_ATC_MSHR":mshr(); "RUN_ATC_REPLACEMENT":replacement();
             "RUN_ATC_RANGE":range_checks(); "RUN_ATC_FLUSH":flush_checks();
             "RUN_ATC_FILL_PHASES":fill_phases(); "RUN_ATC_READY_RACE":ready_race(); "RUN_ATC_PRESSURE":pressure(); "RUN_ATC_STATS_CDC":stats_cdc_checks();
+            "RUN_ATC_FEATURE_IDS":feature_ids();
             "RUN_ATC_HINT_ACCEPT":hint_accept();
             "RUN_ATC_HINT_ABI":hint_abi(); default:timer_reuse();
         endcase

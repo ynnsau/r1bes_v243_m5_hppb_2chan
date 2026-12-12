@@ -38,7 +38,7 @@ SRUN_ACCOUNT=def tools/run_spr5.sh simulation sim-validate
 It includes workflow-tool tests, standalone full tests and the range-head forward-progress regression, legacy integration full/stress, active WPPP/HPPB contention
 controls and repaired-case regressions, production ATC integration, the
 [fitted FIFO matrix](verification/shared480/README.md) and directed ATC tests.
-Build A requires 114 passing RTL cases across nine suites in
+The FID1 branch requires 116 passing RTL cases across nine suites in
 addition to the tool tests. This includes 47 cases with fitted response FIFO
 models. These require paired case markers and exactly one `EDGE_PASS` per case.
 The input hashes cover the verification sources, readiness traces and model

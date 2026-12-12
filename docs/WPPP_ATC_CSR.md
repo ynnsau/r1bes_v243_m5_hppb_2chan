@@ -25,7 +25,7 @@ window.
 | 72 | `0x240` | `WPPP_ATC_UNIQUE_MISS_COUNT` | Output, RO | Misses that successfully allocated a new MSHR and timer slot. |
 | 73 | `0x248` | `WPPP_ATC_INSERTION_COUNT` | Output, RO | Translation-cache writes that committed after modeled translation service. |
 | 74 | `0x250` | `WPPP_ATC_PA_REJECT_COUNT` | Output, RO | Fragments rejected by the PA guard, plus translations rejected for an unaligned/overwide offset or subtraction underflow. |
-| 75 | `0x258` | `WPPP_ATC_INVALID_HINT_COUNT` | Output, RO | Malformed hints: unaligned/out-of-width VA, zero count for a nonzero address, or a range extending above 2^48. Reserved bits are checked only in explicit packed-format compatibility mode. |
+| 75 | `0x258` | `WPPP_ATC_INVALID_HINT_COUNT` | Output, RO | Malformed hints: unaligned/out-of-width VA, zero count for a nonzero address, or a range extending above 2^48. In FID1 mode also counts nonzero IDs with invalid configuration or outside the table bound. |
 | 76 | `0x260` | `WPPP_ATC_DECODED_FIFO_DROP_COUNT` | Output, RO | Valid decoded hint records dropped because the 32-entry ATC ingress FIFO could not accept them. |
 | 77 | `0x268` | `WPPP_ATC_MSHR_ADMISSION_DROP_COUNT` | Output, RO | Unique misses dropped because all eight MSHR ways in the selected hashed set were occupied. |
 | 78 | `0x270` | `WPPP_ATC_TIMER_DROP_COUNT` | Output, RO | Unique misses dropped because the selected translation timer slot could not be reused. Production service delay is 440 cycles. |
@@ -55,14 +55,83 @@ window.
 | 102 | `0x330` | `PORT1_W_STALL_CYCLES` | Output, RO | Port 1 WVALID with WREADY low. |
 | 103 | `0x338` | `PORT1_W_UNUSED_READY` | Output, RO | Port 1 WREADY with no physical WVALID while WPPP offers data. |
 | 104 | `0x340` | `WPPP_HINT_UNPAIRED_AW` | Output, RO | Accepted hint-page AW without a same-cycle W transfer. Expected zero. |
+| 105 | `0x348` | `WPPP_FEATURE_MODE` | RW bit 0 | Read-only signature `0x46494431` (FID1) in bits 63–32. Bit 0 selects 16 feature IDs when set. Reset selects eight VA/count records. Bits 31–1 read zero. |
+| 106 | `0x350` | `WPPP_FEATURE_BASE` | RW | Unsigned, nonzero, cacheline-aligned 48-bit **virtual** address of embedding row zero. Upper bits must be zero. |
+| 107 | `0x358` | `WPPP_FEATURE_ROW` | RW | Bits 63–32 hold the largest valid ID inclusive. Bits 31–0 hold both row stride and push length in 64-byte lines, any integer from 1 through 16. Both fields reset to zero. |
+
+## MERCI feature IDs
+
+The 64-byte write carries sixteen little-endian unsigned 32-bit IDs. Slot
+`i` is `WDATA[32*i +: 32]`. The MERCI sender layout puts up to eight samples
+from query A in slots 0–7 and up to eight from query B in slots 8–15. Zero
+pads each half independently, including a missing last query. Keep the
+original eight strided samples per query. This changes the number of stores
+to `ceil(queries / 2)` per worker per pass. Duplicate IDs remain separate
+hints. Hardware consumes slots independently and has no query state.
+
+This C++17 reference packs one pair for the existing 64-byte doorbell
+store on a little-endian host. Use a zero-length second query for an odd
+tail. Each query points to its own validated feature list.
+
+```cpp
+#include <cstddef>
+#include <cstdint>
+
+struct alignas(64) FeaturePacket { std::uint32_t id[16]; };
+static_assert(sizeof(FeaturePacket) == 64);
+
+inline FeaturePacket pack_pair(const int *a, std::size_t na,
+                               const int *b, std::size_t nb) {
+    FeaturePacket packet{};
+    auto sample = [&](const int *ids, std::size_t n, std::size_t start) {
+        const auto stride = n < 8 ? 1 : n / 8;
+        for (std::size_t i = 0; i < 8 && i < n; ++i)
+            packet.id[start + i] = std::uint32_t(ids[i * stride]);
+    };
+    sample(a, na, 0);
+    sample(b, nb, 8);
+    return packet;
+}
+```
+
+With a four-query lead, prime pairs (0,1) and (2,3) within each worker.
+At the start of query 0 send (4,5), at query 2 send (6,7), and continue
+every other query relative to the worker’s first query. Skip pairs past
+the worker’s end. The effective steady-state leads are four and five.
+
+For example, with row zero at `0x2000_0040`, maximum ID 100 and four lines per
+row, program CSR 106 to `0x2000_0040` and CSR 107 to `0x0000_0064_0000_0004`.
+ID 3 becomes a four-line hint at `0x2000_0340`. If CSR 66 is `0x1000_0000`,
+its first translated PA is `0x1000_0340`. The table base can be inside the
+mapped allocation. CSR 66 describes the mapping of the whole allocation.
+
+```text
+VA = CSR106 + uint64(id) * lines * 64
+PA = VA - CSR66
+```
+
+ID zero consumes a slot silently. A nonzero ID above the limit, invalid
+configuration or VA range crossing 2^48 increments CSR 75 and produces no
+lookup. A zero limit therefore rejects every nonzero ID. Software must
+allocate rows 0 through max ID and set the bound to the actual table size.
+The usual page split, miss policy and translated PA guard still apply.
+
+The decoder accepts one packet at edge N, extracts slots at N+1 through
+N+16, and can accept another ID packet at N+17. The four registered stages
+select an ID, multiply its halves by the row size, combine them and add the
+base. With no padding the ATC input samples the rows at N+5 through N+20.
+The warm N+9 interval starts at **cache lookup acceptance**. FIFO waiting,
+decoding and splitting precede that interval. After draining ID-only traffic
+expect `Δ89 = 16 × Δ92`. With VA/count packets the multiplier is eight.
+A busy drop can lose both queries’ hints. Check CSR 97 and the
+downstream record drops in CSR 76 separately.
 
 ## Build A bandwidth checks
 
 The host memory bridge couples AW and W on a shared ready signal. The
 passive channel-0 snooper requires both handshakes on the same clock to
 accept a packet. A matching AW handshake without a W handshake increments
-104 and contributes no packet. The eighth lane still occupies the buffer
-on its last clock. An accepted write while busy drops as a whole packet.
+104 and contributes no packet. The last lane occupies the buffer through its final clock. An accepted write while busy drops as a whole packet.
 
 Take differences of settled 64-bit readings before and after the workload.
 After the input and write queues drain, wait for the counters to stabilize
@@ -170,7 +239,13 @@ as part of the ATC range:
    any POR/previous sweep to reach `flush_busy == 0`, `ready == 1`, and
    `flush_complete == 1` before issuing a new request.
 2. Program `CXL_START_PA`, `CSR_ADDR_UB`, and the page-aligned
-   `WPPP_ATC_TRANSLATION_OFFSET`.
+   `WPPP_ATC_TRANSLATION_OFFSET`. On a confirmed FID1 image, read the
+   signature in CSR 105, write CSR 106 and CSR 107, then write CSR 105 bit 0
+   last. Read back all three before the flush. For VA/count, write zero to
+   CSR 105 and check bit 0. Writes to CSRs 105–107 are ignored while
+   admission is enabled. Stop senders and drain earlier work before switching
+   formats or changing mappings. Keep these settings stable across the
+   clock crossing, flush and workload. CSR 95 alone cannot identify FID1.
 3. Write one to `WPPP_ATC_FLUSH[0]`.
 4. With a bounded timeout, observe acknowledgement of this request:
    `flush_busy == 1` or `flush_complete == 0` after the write. Serialize flush
@@ -198,7 +273,7 @@ WPPP engine FIFO continue normally.
 
 ## Emulator Software Contract
 
-The production command is eight 64-bit words in a 64-byte line. Each word is
+The reset-default command is eight 64-bit words in a 64-byte line. Each word is
 `(va << 16) | count`, where VA is an unsigned 48-bit, 64-byte-aligned address
 and count is 1 through 65,535. Address zero marks an unused word. The maximum
 hint is 4 MiB minus 64 bytes; zero count does not encode 4 MiB. The exclusive

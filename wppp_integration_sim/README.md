@@ -81,7 +81,7 @@ wppp_translation_stage #(.LEGACY_DIRECT_MODE(1'b1)) ...
 This mode bypasses cache lookup, translation latency, page splitting, PA-side
 range guarding, MSHR behavior, and cache flush. It exists solely so changes to
 the production front end do not silently reinterpret old cases. Production
-selects the 48/16 CMD-P decoder and translated path, exercised by the separate
+supports VA/count and feature-ID formats, exercised by the separate
 ATC integration and directed test targets.
 
 ## Explicit Contracts
@@ -95,8 +95,19 @@ ATC integration and directed test targets.
   reference queue, including identical requests, long stalls, unrelated
   pages, unpaired addresses, busy drops and reset during serialization.
   `RUN_INT_CSR64` also checks counters 96–104 across the clock boundary.
-- A write anywhere in the configured 4 KiB hint page carries eight packed
-  `{14-bit cacheline count, 50-bit address}` entries.
+- The legacy test top uses eight direct-PA records. The production ATC
+  tests use eight VA/count records by default or sixteen 32-bit IDs with
+  [FID1 enabled](../docs/WPPP_ATC_CSR.md#merci-feature-ids).
+- `RUN_INT_ATC_FEATURE_IDS` drives the CSR slave, tests byte enables and
+  admission locking, then sends two eight-ID queries in one held write.
+  The cold packet coalesces 17 fragments into two insertions. A warm
+  replay checks all 64 read addresses and matching CPU lines, including
+  a split row. Out-of-table IDs and a row ending above 2^48 count as
+  invalid. The test wires settled CSR outputs directly to the decoder.
+- `RUN_ATC_FEATURE_IDS` drives 256 packets at 17-cycle spacing, with a
+  second write on each last busy slot. It checks all row lengths, the
+  32-bit ID extremes, arithmetic carries, duplicates, zero padding, bad
+  configurations, selector continuity, mode transitions and reset.
 - WPPP database reads originate on the device side and reach the fake MC.
 - WPPP NCP writes terminate in the host/CPU-side sinks and do not modify the
   fake-MC device-memory image.
@@ -118,6 +129,7 @@ ATC integration and directed test targets.
 | `RUN_INT_OUT_OF_ORDER` | Stress | Captures four requests from each engine, returns each channel in reverse ID order, and checks LUT-based address/data restoration. |
 | `RUN_INT_HINT_SEQUENCE` | Stress | Checks an off-page write, sparse/zero slots, two safely separated hint lines, selector continuity, both engines, and exact copied data. |
 | `RUN_INT_CSR64` | ATC | Prime counter state just below 2^32. Use actual W handshakes, rejected addresses, matched read errors and PFN overflows. Check BAR reads, byte masks, sticky errors, sum, CDC, read-only writes and reset. |
+| `RUN_INT_ATC_FEATURE_IDS` | ATC | Configure CSRs 105–107, replay a two-query packet through the ATC and verify 32 lines on each engine. |
 | `RUN_INT_ATC_VECTOR_STREAM` | ATC | Warm two 18-page spans, then decode 16 full packets of 17-line hints. Check 160 hits, zero drops, alternating packet selectors and 1,088 exact reads and pushes per port with one blocked sink. |
 | `RUN_INT_ATC_COLD_HIT` | ATC | Uses the production 48/16 record: the first reference misses and is dropped, delayed service inserts one translation, and a repeated reference hits and completes exact fake-MC-to-CPU copies. |
 | `RUN_INT_ATC_ENGINE_STALL` | ATC | Both sinks take W first and stall AW until both engines throttle R. After release, check 320 distinct cachelines per port and ten cold/warm pages. |
@@ -146,6 +158,7 @@ were reached. No internal cache/MSHR state is forced.
 | `RUN_ATC_FLUSH` | Pending misses in timer slots above 255, arriving hints during sweep, blocked/queued fragments, cancellation accounting, flush at timer read-ahead and at expiry, and subsequent cache miss. |
 | `RUN_ATC_PRESSURE` | Selected-engine backpressure, 32-entry decoded FIFO overflow/drop counts, ordered recovery, and independent other-engine readiness. |
 | `RUN_ATC_STATS_CDC` | Held multiword snapshots across unrelated clocks, bit/word coherence, and actual hit/miss/fill counters. |
+| `RUN_ATC_FEATURE_IDS` | Check all 16 row sizes, two-query layout, bounds, arithmetic, mode changes, busy drops and reset. |
 | `RUN_ATC_HINT_ABI` | Paper field order, zero-address slots, maximum count, unaligned/zero-count rejection, overlapping/off-page writes, and explicit packed-format compatibility. |
 | `RUN_ATC_MAX_HINT` | Unaligned 65,535-line hint spanning 1,025 pages: all 1,025 due edges and VPN/PPN pairs across wheel wrap, then exact translated fragments on repeat. |
 

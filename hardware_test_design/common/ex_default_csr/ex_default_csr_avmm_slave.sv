@@ -30,7 +30,7 @@
 module ex_default_csr_avmm_slave 
 import mig_params::*;
 #(
-    parameter REGFILE_SIZE = 105,
+    parameter REGFILE_SIZE = 108,
     parameter UPDATE_SIZE  = 8      // first 8 read only, remaining r-w
 )(
  
@@ -110,6 +110,9 @@ import mig_params::*;
     output logic [63:0] csr_hppb_snoop_addr,
 
     // WPPP translation-cache control and coherent 400 MHz snapshots
+    output logic        csr_wppp_feature_mode,
+    output logic [63:0] csr_wppp_feature_base,
+    output logic [63:0] csr_wppp_feature_row,
     output logic [63:0] csr_wppp_translation_offset,
     output logic        csr_wppp_flush_toggle,
     input  logic [63:0] wppp_translation_status,
@@ -193,15 +196,19 @@ import mig_params::*;
     always @(posedge clk) begin : config_write_logic
         if (!reset_n) begin
             csr_config <= '0;
+            data[60] <= '0;
             data[62] <= '0;
             data[63] <= '0;
             data[66] <= '0;
+            data[105] <= {32'h46494431, 32'b0}; // FID1, VA/count mode
+            data[106] <= '0;
+            data[107] <= '0;
             data[67] <= '0;
             data[68] <= '0;
             for (int stat = 0; stat < 36; stat++) begin
                 data[69 + stat] <= '0;
             end
-            for (int i = UPDATE_SIZE; i < REGFILE_SIZE; i++) begin
+            for (int i = UPDATE_SIZE; i < 105; i++) begin
                 if (write && address_shift3 == i) begin
                     data[i] <= '0;
                 end
@@ -221,10 +228,20 @@ import mig_params::*;
                 csr_config <= csr_config - 1;
             end 
 
-            for (int i = UPDATE_SIZE; i < REGFILE_SIZE; i++) begin
+            for (int i = UPDATE_SIZE; i < 105; i++) begin
                 if (write && address_shift3 == i) begin
                     data[i] <= writedata & mask;
                 end
+            end
+            // Table configuration is writable only with WPPP admission off.
+            // Keep the FID1 capability and reserved mode bits read-only.
+            if (write && !data[60][31]) begin
+                if (address_shift3 == 105 && byteenable[0])
+                    data[105][0] <= writedata[0];
+                if (address_shift3 == 106)
+                    data[106] <= (data[106] & ~mask) | (writedata & mask);
+                if (address_shift3 == 107)
+                    data[107] <= (data[107] & ~mask) | (writedata & mask);
             end
             // data[18] <= csr_hppb_min_mig_time;
             data[19] <= csr_hppb_max_mig_time;
@@ -570,6 +587,9 @@ import mig_params::*;
         csr_hint_mech_addr = data[64];
         csr_hppb_snoop_addr = data[65];
         csr_wppp_translation_offset = data[66];
+        csr_wppp_feature_mode = data[105][0];
+        csr_wppp_feature_base = data[106];
+        csr_wppp_feature_row = data[107];
     end
 
 

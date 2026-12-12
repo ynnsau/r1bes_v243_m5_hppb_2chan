@@ -139,6 +139,13 @@ module wppp_integration_tb #(
         .protocol_error_count(cxlip_protocol_errors)
     );
 
+    wire feature_mode;
+    wire [63:0] feature_base, feature_row, feature_delta;
+    // Drive the production CSR slave on its slower clock. As on hardware,
+    // configuration is settled before sending the first packet.
+    wppp_csr_probe feature_csr (.clk,.rst_n,.unmatched(1'b0),.ok_count('0),.abort_count('0),
+        .feature_mode,.feature_base,.feature_row,.translation_offset(feature_delta));
+
     wppp_integration_top #(
         .LEGACY_HINT_FORMAT(!USE_ATC),
         .LEGACY_DIRECT_MODE(!USE_ATC)
@@ -154,12 +161,13 @@ module wppp_integration_tb #(
         .cxl_wppp1_r_ch(wppp1_cxl_ports.ar_req),
         .cxl_wppp1_w_ch(wppp1_cxl_ports.aw_req),
         .hint_mech_addr(HINT_PAGE),
+        .feature_mode, .feature_base, .feature_row,
         .cxl_start_pa(MEM_BASE),
         .address_lower('0),
         .address_span(WPPP_SPAN),
         .enable_wppp(enable_wppp),
         .flush_lut(flush_lut),
-        .translation_offset(USE_ATC ? ATC_OFFSET : 64'b0),
+        .translation_offset(feature_mode ? feature_delta : (USE_ATC ? ATC_OFFSET : 64'b0)),
         .flush_translation(flush_translation),
         .prefetch_ok_cnt_0(prefetch_ok_cnt_0),
         .prefetch_ok_cnt_1(prefetch_ok_cnt_1),
@@ -716,6 +724,62 @@ module wppp_integration_tb #(
 
     // Real eight-slot d256 packets. Start on line 63 and traverse every
     // possible first line in a page, including bank 3 -> 0 and ARID wrap.
+    task automatic run_atc_feature_ids();
+        logic [511:0] packet;
+        logic [63:0] base, pa, observed;
+        int fid, port, seq;
+        // Two queries, each with eight sampled IDs. Row 15 crosses a
+        // 4 KiB boundary. Both halves must select both physical engines.
+        base = MEM_BASE + 64'h40040;
+        feature_csr.configure_ids(base+ATC_OFFSET, ATC_OFFSET, {32'd16,32'd4});
+        for (int slot=0; slot<16; slot++) begin
+            fid = 1 + (slot%8)*2 + slot/8;
+            packet[slot*32+:32] = fid;
+            for (int k=0;k<4;k++) begin
+                pa = base+256*fid+64*k;
+                host_write(pa,line_pattern(pa,16'(fid)),12'(slot*4+k));
+            end
+        end
+        send_atc_packet(HINT_PAGE, packet, 12'h611, 23);
+        wait_for_translation_stat(4,2,3000);
+        if (db_read_count_0+db_read_count_1 !== 0 || translation_stats[1]!==17 ||
+            translation_stats[2]!==15 || translation_stats[3]!==2)
+            record_error("FID1 cold misses must coalesce into two fills without data reads");
+        send_atc_packet(HINT_PAGE+128, packet, 12'h612, 7);
+        wait_for_cpu_writes(64,5000);
+        for (int slot=0; slot<16; slot++) begin
+            port = 1-(slot%2);
+            fid = 1 + (slot%8)*2 + slot/8;
+            for (int k=0;k<4;k++) begin
+                pa = base+256*fid+64*k;
+                seq = (slot/2)*4+k;
+                observed = port==0 ? db0_req_addr_log[seq] : db1_req_addr_log[seq];
+                if (observed !== pa) record_error("FID1 read address, ordering or steering");
+                check_cpu_line(port,pa,line_pattern(pa,16'(fid)));
+            end
+        end
+        packet = '0;
+        packet[63:32] = 17;
+        packet[511:480] = '1;
+        send_atc_packet(HINT_PAGE, packet, 12'h613, 0);
+        repeat (80) @(negedge clk);
+        // A valid start whose last line exceeds 48 bits must also be rejected.
+        feature_csr.wr(60,0);
+        feature_csr.wr(106,64'h0000_ffff_ffff_fec0);
+        feature_csr.wr(60,64'h80000000);
+        send_atc_packet(HINT_PAGE,512'd1,12'h614,0);
+        repeat (80) @(negedge clk);
+        if (translation_stats[0]!==17 || translation_stats[1]!==17 ||
+            translation_stats[4]!==2 || translation_stats[5]!==0 ||
+            translation_stats[6]!==3 || translation_stats[7]!==0 ||
+            dut.hint_snoop.hint_line_full_cycle_count!==64)
+            record_error("FID1 hit, range, invalid, drop or slot count mismatch");
+        check_global_contract(32,32,32,32);
+        feature_csr.wr(60,0);
+        feature_csr.wr(105,0);
+        feature_csr.check_read(105,64'h46494431_00000000);
+    endtask
+
     task automatic run_atc_vector_stream();
         localparam int LINES = 64*17;
         logic [63:0] base[2], pa, observed;
@@ -1312,7 +1376,10 @@ module wppp_integration_tb #(
             repeat (8) @(posedge clk);
         end
 
-        if ($test$plusargs("RUN_INT_ATC_VECTOR_STREAM")) begin
+        if ($test$plusargs("RUN_INT_ATC_FEATURE_IDS")) begin
+            active_test = "RUN_INT_ATC_FEATURE_IDS";
+            run_atc_feature_ids();
+        end else if ($test$plusargs("RUN_INT_ATC_VECTOR_STREAM")) begin
             active_test = "RUN_INT_ATC_VECTOR_STREAM";
             run_atc_vector_stream();
         end else if ($test$plusargs("RUN_INT_ATC_CREDIT_PRESSURE")) begin

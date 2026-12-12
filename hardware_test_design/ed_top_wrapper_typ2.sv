@@ -1781,6 +1781,9 @@ logic [1:0] cxl_credit_fault, wppp_unmatched;
 logic [63:0] wppp_translation_status;
 logic [63:0] wppp_translation_status_csr;
 logic wppp_translation_flush_busy;
+logic        csr_wppp_feature_mode_aclk, csr_wppp_feature_mode_eclk;
+logic [63:0] csr_wppp_feature_base_aclk, csr_wppp_feature_base_eclk;
+logic [63:0] csr_wppp_feature_row_aclk, csr_wppp_feature_row_eclk;
 logic [63:0] csr_wppp_translation_offset_aclk;
 logic [63:0] csr_wppp_translation_offset_eclk;
 logic csr_wppp_flush_toggle_aclk;
@@ -2936,6 +2939,9 @@ intel_cxl_tx_tlp_fifos  inst_tlp_fifos  (
 
     .csr_hint_mech_addr(csr_hint_mech_addr_aclk),
     .csr_hppb_snoop_addr(csr_hppb_snoop_addr_aclk),
+    .csr_wppp_feature_mode(csr_wppp_feature_mode_aclk),
+    .csr_wppp_feature_base(csr_wppp_feature_base_aclk),
+    .csr_wppp_feature_row(csr_wppp_feature_row_aclk),
     .csr_wppp_translation_offset(csr_wppp_translation_offset_aclk),
     .csr_wppp_flush_toggle(csr_wppp_flush_toggle_aclk),
     .wppp_translation_status(wppp_translation_status_csr),
@@ -2952,6 +2958,16 @@ bus_synchronizer #(
     .clk      (ip2hdm_clk),
     .data_in  (csr_hint_mech_addr_aclk),
     .data_out (csr_hint_mech_addr_eclk)
+);
+
+// Quiescent configuration. Software programs the table while disabled,
+// selects the format last and waits for readback and the ATC flush.
+bus_synchronizer #(
+    .SIGNAL_WIDTH(129)
+) bus_synchronizer_wppp_feature_inst (
+    .clk      (ip2hdm_clk),
+    .data_in  ({csr_wppp_feature_mode_aclk, csr_wppp_feature_base_aclk, csr_wppp_feature_row_aclk}),
+    .data_out ({csr_wppp_feature_mode_eclk, csr_wppp_feature_base_eclk, csr_wppp_feature_row_eclk})
 );
 
 bus_synchronizer #(
@@ -3083,6 +3099,9 @@ afu_top afu_top_inst
     .iafu2cxlip_from_mc_axi4          ( iafu2cxlip_from_mc_axi4  ),
 
     .hint_mech_addr(csr_hint_mech_addr_eclk),
+    .feature_mode(csr_wppp_feature_mode_eclk),
+    .feature_base(csr_wppp_feature_base_eclk),
+    .feature_row(csr_wppp_feature_row_eclk),
     .hint_enq_sel(hint_enq_sel_i),
     .hint_enq_address(hint_enq_address_i),
     .hint_enq_num_of_cl(hint_enq_num_of_cl_i),
