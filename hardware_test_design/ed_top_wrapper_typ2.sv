@@ -1773,7 +1773,10 @@ localparam int WPPP_STAGE_STATS = 17;
 localparam int WPPP_CSR_STATS = 26;
 logic [63:0] wppp_stage_stats [0:WPPP_STAGE_STATS-1];
 logic [63:0] wppp_stats_fast [0:WPPP_CSR_STATS-1];
-logic [63:0] wppp_stats_csr [0:WPPP_CSR_STATS-1];
+logic [63:0] wppp_stats_csr [0:WPPP_CSR_STATS]; // CSR 95 diagnostics
+logic [63:0] wppp_abort_csr, wppp_success_csr;
+logic [9:0] cxl_outstanding [0:1];
+logic [1:0] cxl_credit_fault, wppp_unmatched;
 logic [63:0] wppp_translation_status;
 logic [63:0] wppp_translation_status_csr;
 logic wppp_translation_flush_busy;
@@ -1850,6 +1853,7 @@ wppprefetch_rw_pipeline_v2 wppprefetch_rw_inst_0(
   .enqueue_num_of_cl_i(enqueue_num_of_cl_i_0),      // number of cache lines to enqueue, 9 bits
 
   .abort_op('0),        // signal provided by AFU to abort current prefetching operation
+  .unmatched_return(wppp_unmatched[0]),
   .prefetch_abt_cnt(prefetch_abt_cnt_0), // for prefetching stat, abort count
   .prefetch_ok_cnt(prefetch_ok_cnt_0),  // for prefetching stat, success count
   .hint_fifo_drop_count(wppp_hint_fifo_drop_count_0),
@@ -1921,6 +1925,7 @@ wppprefetch_rw_pipeline_v2 wppprefetch_rw_inst_1(
   .enqueue_num_of_cl_i(enqueue_num_of_cl_i_1),      // number of cache lines to enqueue, 9 bits
 
   .abort_op('0),        // signal provided by AFU to abort current prefetching operation
+  .unmatched_return(wppp_unmatched[1]),
   .prefetch_abt_cnt(prefetch_abt_cnt_1), // for prefetching stat, abort count
   .prefetch_ok_cnt(prefetch_ok_cnt_1),  // for prefetching stat, success count
   .hint_fifo_drop_count(wppp_hint_fifo_drop_count_1),
@@ -2185,9 +2190,9 @@ axi_arbiter #(.ARB_BIT_POS(10)) axi_arbiter_hppb1
 // admission or cache contents.
 wppp_translation_stage #(
     .LEGACY_DIRECT_MODE(1'b0),
-    .CACHE_BANKS(2),
-    .CACHE_SETS(16384),
-    .CACHE_WAYS(8),
+    .CACHE_BANKS(wppp_atc_config::BANKS),
+    .CACHE_SETS(wppp_atc_config::SETS),
+    .CACHE_WAYS(wppp_atc_config::WAYS),
     .TRANSLATION_LATENCY(440),
     .MSHR_SETS(32),
     .MSHR_WAYS(8),
@@ -2246,7 +2251,9 @@ cxl_axi_arbiter axi_arbiter_merge0
   .p0_axi_w_ch(wppp_axi0_ports.aw_resp),
 
   .p1_axi_r_ch(hppb_merge_axi0_ports.ar_resp),
-  .p1_axi_w_ch(hppb_merge_axi0_ports.aw_resp)
+  .p1_axi_w_ch(hppb_merge_axi0_ports.aw_resp),
+  .read_outstanding(cxl_outstanding[0]),
+  .credit_fault(cxl_credit_fault[0])
 );
 
 cxl_axi_arbiter axi_arbiter_merge1
@@ -2261,11 +2268,16 @@ cxl_axi_arbiter axi_arbiter_merge1
   .p0_axi_w_ch(wppp_axi1_ports.aw_resp),  
 
   .p1_axi_r_ch(hppb_merge_axi1_ports.ar_resp),
-  .p1_axi_w_ch(hppb_merge_axi1_ports.aw_resp)
+  .p1_axi_w_ch(hppb_merge_axi1_ports.aw_resp),
+  .read_outstanding(cxl_outstanding[1]),
+  .credit_fault(cxl_credit_fault[1])
 );
 
 
 `else
+assign cxl_outstanding[0] = '0;
+assign cxl_outstanding[1] = '0;
+assign cxl_credit_fault = '0;
 
 afu_atomic_test_engine afu_atomic_test_engine(
    .rtl_clk (ip2hdm_clk  ),
@@ -2916,8 +2928,8 @@ intel_cxl_tx_tlp_fifos  inst_tlp_fifos  (
     .csr_addr_lb            (csr_addr_lb),
     .csr_prefetch_fifo_ahead_offset(csr_prefetch_fifo_ahead_offset),
     .csr_flush_lut          (csr_flush_lut),
-    .prefetch_abt_cnt   (prefetch_abt_cnt_0 + prefetch_abt_cnt_1), // for prefetching stat, abort count
-    .prefetch_ok_cnt    (prefetch_ok_cnt_0 + prefetch_ok_cnt_1),  // for prefetching stat, success count
+    .prefetch_abt_cnt   (wppp_abort_csr), // for prefetching stat, abort count
+    .prefetch_ok_cnt    (wppp_success_csr),  // for prefetching stat, success count
     // .hb_stall_cnt      (hb_stall_cnt)     // for prefetching stat, heartbeat stall count
     // old comment TODO hppb related
 
@@ -2968,16 +2980,15 @@ always_ff @(posedge ip2hdm_clk) begin
     end
 end
 
-wppp_stats_cdc #(
-    .STATS_COUNT(WPPP_CSR_STATS),
-    .SNAPSHOT_LOG2_CYCLES(6)
-) wppp_stats_cdc_inst (
-    .src_clk(ip2hdm_clk),
-    .src_rst_n(ip2hdm_reset_n),
-    .src_stats(wppp_stats_fast),
-    .dst_clk(ip2csr_avmm_clk),
-    .dst_rst_n(ip2csr_avmm_rstn),
-    .dst_stats(wppp_stats_csr)
+wppp_csr_snapshot wppp_stats_cdc_inst (
+    .src_clk(ip2hdm_clk), .src_rst_n(ip2hdm_reset_n),
+    .dst_clk(ip2csr_avmm_clk), .dst_rst_n(ip2csr_avmm_rstn),
+    .src_stats(wppp_stats_fast), .dst_stats(wppp_stats_csr),
+    .success0(prefetch_ok_cnt_0), .success1(prefetch_ok_cnt_1),
+    .abort0(prefetch_abt_cnt_0), .abort1(prefetch_abt_cnt_1),
+    .outstanding0(cxl_outstanding[0]), .outstanding1(cxl_outstanding[1]),
+    .unmatched(wppp_unmatched), .credit_fault(cxl_credit_fault),
+    .abort_sum(wppp_abort_csr), .success_sum(wppp_success_csr)
 );
 
 bus_synchronizer #(

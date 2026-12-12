@@ -58,6 +58,16 @@ class GuardTests(GuardFixture):
         (out / "generated.sv").write_text("different output")
         self.assertEqual(before, source_manifest(self.repo))
 
+    def test_fitted_replay_inputs_and_driver_are_hashed(self):
+        suite = self.repo / "verification/shared480"
+        suite.mkdir(parents=True)
+        for name in ("cold_burst.ready", "sources.json", "run.tcl", "shared_tb.sv"):
+            path = suite / name
+            path.write_text("baseline")
+            before = source_manifest(self.repo)
+            path.write_text("altered")
+            self.assertNotEqual(before, source_manifest(self.repo))
+
     def test_active_qip_nonstandard_input_is_hashed_and_missing_rejected(self):
         project = self.repo / "hardware_test_design"
         (project / "cxltyp2_ed.qsf").write_text("set_global_assignment -name QIP_FILE example.qip\n")

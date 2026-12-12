@@ -14,7 +14,7 @@
 set_global_assignment -name TOP_LEVEL_ENTITY cxltyp2_ed
 set_global_assignment -name ORIGINAL_QUARTUS_VERSION 24.1
 set_global_assignment -name PROJECT_CREATION_TIME_DATE "02:50:54  JUNE 02, 2022"
-set_global_assignment -name LAST_QUARTUS_VERSION "25.3.1 SP1.02 Pro Edition"
+set_global_assignment -name LAST_QUARTUS_VERSION "25.3.0 SP0.27 Pro Edition"
 set_global_assignment -name PROJECT_OUTPUT_DIRECTORY output_files
 set_global_assignment -name FAMILY "Agilex 7"
 set_global_assignment -name DEVICE AGIB027R29A1E2VR3
@@ -81,20 +81,21 @@ set_instance_assignment -name VIRTUAL_PIN ON -to i_phy_* -entity cxltyp2_ed
 
 set_global_assignment -name QIP_FILE ../intel_rtile_cxl_top_cxltyp2_ed/intel_rtile_cxl_top_cxltyp2_ed.qip
 set_global_assignment -name POWER_APPLY_THERMAL_MARGIN ADDITIONAL
-set_global_assignment -name ENABLE_SIGNALTAP ON
-set_global_assignment -name USE_SIGNALTAP_FILE wppp_response_fifo.stp
+set_global_assignment -name ENABLE_SIGNALTAP OFF
 set_global_assignment -name OPTIMIZATION_MODE "SUPERIOR PERFORMANCE WITH MAXIMUM PLACEMENT EFFORT"
-set_global_assignment -name PRESERVE_FOR_DEBUG_ENABLE ON
+set_global_assignment -name PRESERVE_FOR_DEBUG_ENABLE OFF
 set_global_assignment -name POWER_THERMAL_SOLVER_MODE FIND_TA
 set_global_assignment -name BOARD default
 set_global_assignment -name SYSTEMVERILOG_FILE common/axi_arbiter/axi_arbiter.sv
 set_global_assignment -name SYSTEMVERILOG_FILE common/prefetch/prefetch_hint_fifo.sv
+set_global_assignment -name SYSTEMVERILOG_FILE common/prefetch/wppp_atc_config.sv
 set_global_assignment -name SYSTEMVERILOG_FILE common/prefetch/wppp_hint_snoop.sv
 set_global_assignment -name SYSTEMVERILOG_FILE common/prefetch/wppp_atc_sdp_ram.sv
 set_global_assignment -name SYSTEMVERILOG_FILE common/prefetch/wppp_translation_cache_bank.sv
 set_global_assignment -name SYSTEMVERILOG_FILE common/prefetch/wppp_translation_cache.sv
 set_global_assignment -name SYSTEMVERILOG_FILE common/prefetch/wppp_translation_stage.sv
 set_global_assignment -name SYSTEMVERILOG_FILE common/prefetch/wppp_stats_cdc.sv
+set_global_assignment -name SYSTEMVERILOG_FILE common/prefetch/wppp_csr_snapshot.sv
 set_global_assignment -name SYSTEMVERILOG_FILE common/prefetch/wpprefetch_rw_pipe_v2.sv
 set_global_assignment -name SYSTEMVERILOG_FILE common/prefetch/wpprefetch_rw_pipe.sv
 set_global_assignment -name SYSTEMVERILOG_FILE common/prefetch/wppp_filter_check.sv
@@ -276,7 +277,6 @@ set_global_assignment -name SYSTEMVERILOG_FILE ed_top_wrapper_typ2.sv
 set_global_assignment -name SYSTEMVERILOG_FILE cxltyp2_ed.sv
 set_global_assignment -name SDC_FILE ./constraints/cxltyp2_ed.sdc
 set_global_assignment -name IP_FILE common/ip/fifo/fifo_36w_64d.ip
-set_global_assignment -name SIGNALTAP_FILE wppp_response_fifo.stp
 set_global_assignment -name IP_FILE ip/bram/w4096_d64.ip
 set_global_assignment -name IP_FILE common/ip/fifo/fifo_32w_73d.ip
 set_global_assignment -name IP_FILE common/ip/fifo/fifo_128w_588d.ip

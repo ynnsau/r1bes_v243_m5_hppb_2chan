@@ -1,8 +1,8 @@
 module wppp_translation_stage #(
     parameter bit LEGACY_DIRECT_MODE = 1'b0,
-    parameter int CACHE_BANKS = 2,
-    parameter int CACHE_SETS = 16384,
-    parameter int CACHE_WAYS = 8,
+    parameter int CACHE_BANKS = wppp_atc_config::BANKS,
+    parameter int CACHE_SETS = wppp_atc_config::SETS,
+    parameter int CACHE_WAYS = wppp_atc_config::WAYS,
     // At 400 MHz, 440 cycles emulate a 1.1 us translation service. The
     // generated cache RAM commits the returned mapping one cycle later.
     parameter int TRANSLATION_LATENCY = 440,
@@ -583,7 +583,7 @@ module wppp_translation_stage #(
 
                         if ((hint_state == HINT_LOOKUP_WAIT) &&
                             cache_rsp_valid) begin
-                            // N+6: advance the cursor independently of the PA
+                            // N+6/7: advance the cursor independently of the PA
                             // guard. The hit payload below owns the old fragment.
                             current_va <= {16'b0, next_page, 12'b0};
                             current_count <= remaining_lines;
@@ -621,8 +621,8 @@ module wppp_translation_stage #(
                             hint_state <= (current_count == 0) ? HINT_IDLE : HINT_LOOKUP_REQ;
                         end
 
-                        // N+7: qualify the held payload. A ready engine takes
-                        // it at N+8. Backpressure holds this fragment in EMIT.
+                        // N+7/8: qualify the held payload. A ready engine takes
+                        // it at N+8/9. Backpressure holds this fragment in EMIT.
                         if (hint_state == HINT_CHECK_RANGE) begin
                             if (hit_above_lower_bound && hit_below_upper_bound) begin
                                 hint_state <= HINT_EMIT;

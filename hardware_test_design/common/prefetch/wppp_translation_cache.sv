@@ -1,7 +1,7 @@
 module wppp_translation_cache #(
-    parameter int BANKS = 2,
-    parameter int SETS = 16384,
-    parameter int WAYS = 8,
+    parameter int BANKS = wppp_atc_config::BANKS,
+    parameter int SETS = wppp_atc_config::SETS,
+    parameter int WAYS = wppp_atc_config::WAYS,
     parameter int VPN_WIDTH = 36,
     parameter int PPN_WIDTH = 40,
     parameter int BANK_WIDTH = $clog2(BANKS),
@@ -74,7 +74,7 @@ module wppp_translation_cache #(
 
     end
 
-    // N+5: register the selected bank response before PA range checking.
+    // N+5 (or N+6 with a local bank register). A miss also owns a response.
     always_ff @(posedge clk) begin
         if (!rst_n || flush_req || flush_busy) begin
             lookup_rsp_valid <= 1'b0;
@@ -141,6 +141,8 @@ module wppp_translation_cache #(
     end
 
     // synthesis translate_off
+    always @(posedge clk) if (rst_n && !flush_req && !flush_busy)
+        assert ($onehot0(bank_rsp_valid)) else $fatal(1, "overlapping bank responses");
     initial begin
         if ((1 << BANK_WIDTH) != BANKS) begin
             $fatal(1, "wppp_translation_cache BANKS must be a power of two");

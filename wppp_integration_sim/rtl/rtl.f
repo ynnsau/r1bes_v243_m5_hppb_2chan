@@ -10,11 +10,13 @@
 ../hardware_test_design/ip/fifo_wppp_atc/fifo_81b_32d/fifo_1941/sim/fifo_81b_32d_fifo_1941_xbievyq.v
 ../hardware_test_design/ip/fifo_wppp_atc/fifo_81b_32d/sim/fifo_81b_32d.v
 ../hardware_test_design/common/prefetch/wppp_hint_snoop.sv
+../hardware_test_design/common/prefetch/wppp_atc_config.sv
 ../hardware_test_design/common/prefetch/wppp_atc_sdp_ram.sv
 ../hardware_test_design/common/prefetch/wppp_translation_cache_bank.sv
 ../hardware_test_design/common/prefetch/wppp_translation_cache.sv
 ../hardware_test_design/common/prefetch/wppp_translation_stage.sv
 ../hardware_test_design/common/prefetch/wppp_stats_cdc.sv
+../hardware_test_design/common/prefetch/wppp_csr_snapshot.sv
 ../hardware_test_design/common/prefetch/wppp_lut.sv
 ../hardware_test_design/common/prefetch/wppp_hb_req.sv
 ../hardware_test_design/common/prefetch/wppp_hb_resp.sv
@@ -22,6 +24,11 @@
 ../hardware_test_design/common/prefetch/wppp_ncp.sv
 ../hardware_test_design/common/prefetch/wpprefetch_rw_pipe_v2.sv
 ../hardware_test_design/common/axi_arbiter/axi_arbiter.sv
+../hardware_test_design/common/ip/bram/w32_d1024/ram_2port_2060/synth/w32_d1024_ram_2port_2060_vhurwrq.v
+../hardware_test_design/common/ip/bram/w32_d1024/synth/w32_d1024.v
+../hardware_test_design/common/ex_default_csr/h_pfn_buffer.sv
+../hardware_test_design/common/ex_default_csr/ex_default_csr_avmm_slave.sv
+../hardware_test_design/common/ex_default_csr/ex_default_csr_top.sv
 rtl/axi_passthrough.sv
 rtl/fake_mc.sv
 rtl/fake_cxlip.sv

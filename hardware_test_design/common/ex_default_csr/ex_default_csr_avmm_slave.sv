@@ -113,7 +113,7 @@ import mig_params::*;
     output logic [63:0] csr_wppp_translation_offset,
     output logic        csr_wppp_flush_toggle,
     input  logic [63:0] wppp_translation_status,
-    input  logic [63:0] wppp_translation_stats [0:25]
+    input  logic [63:0] wppp_translation_stats [0:26]
 );
 
     logic [63:0] data [REGFILE_SIZE];    // CSR regfile
@@ -162,18 +162,9 @@ import mig_params::*;
     logic [63:0] memWrite_counter_aclk;
     logic [63:0] page_mig_counter;
     logic [31:0] page_mig_addr_reg;
-    logic [31:0] h_pfn_overflow_counter;
+    logic [63:0] h_pfn_overflow_counter;
     logic [5:0]  sync_cnt;
     
-    // prefetch abort and success counter buffer
-    logic [63:0] prefetch_abt_cnt_buf;
-    logic [63:0] prefetch_ok_cnt_buf;
-
-    // prefetch read counter (slower clk domain)
-    logic [63:0] prefetch_abt_cnt_aclk;
-    logic [63:0] prefetch_ok_cnt_aclk;
-
-
     assign h_pfn_valid_pfn_guarded = (page_mig_addr != '1);
     // PFN to byte address
     // 28 + 12 = 40
@@ -202,10 +193,12 @@ import mig_params::*;
     always @(posedge clk) begin : config_write_logic
         if (!reset_n) begin
             csr_config <= '0;
+            data[62] <= '0;
+            data[63] <= '0;
             data[66] <= '0;
             data[67] <= '0;
             data[68] <= '0;
-            for (int stat = 0; stat < 26; stat++) begin
+            for (int stat = 0; stat < 27; stat++) begin
                 data[69 + stat] <= '0;
             end
             for (int i = UPDATE_SIZE; i < REGFILE_SIZE; i++) begin
@@ -253,15 +246,15 @@ import mig_params::*;
             // data[29] <= csr_hppb_max_outstanding_rreq_cnt;
             // data[30] <= csr_hppb_max_outstanding_wreq_cnt;
 
-            // prefetch stats registers
-            data[62] <= prefetch_abt_cnt_aclk;
-            data[63] <= prefetch_ok_cnt_aclk;
+            // Already in the CSR clock domain via wppp_csr_snapshot.
+            data[62] <= prefetch_abt_cnt;
+            data[63] <= prefetch_ok_cnt;
 
-            // WPPP translation-cache registers.  Counters 69..94 are
+            // WPPP translation-cache registers.  Registers 69..95 are
             // destination-domain snapshots and are read-only to software.
             data[67] <= '0;
             data[68] <= wppp_translation_status;
-            for (int stat = 0; stat < 26; stat++) begin
+            for (int stat = 0; stat < 27; stat++) begin
                 data[69 + stat] <= wppp_translation_stats[stat];
             end
         end    
@@ -405,8 +398,6 @@ import mig_params::*;
             if (sync_cnt == 0) begin
                 memRead_counter_buf     <= memRead_counter;
                 memWrite_counter_buf    <= memWrite_counter;
-                prefetch_abt_cnt_buf    <= prefetch_abt_cnt;
-                prefetch_ok_cnt_buf     <= prefetch_ok_cnt;
             end
         end
     end
@@ -416,9 +407,6 @@ import mig_params::*;
         memRead_counter_aclk    <= memRead_counter_buf;
         memWrite_counter_aclk   <= memWrite_counter_buf;
 
-        // latch the prefetch abort and ok counters to slower domain
-        prefetch_abt_cnt_aclk   <= prefetch_abt_cnt_buf;
-        prefetch_ok_cnt_aclk    <= prefetch_ok_cnt_buf;
     end
 
     task reset_reg();
@@ -482,7 +470,8 @@ import mig_params::*;
         if (h_pfn_wr_overflow) begin
             h_pfn_overflow_counter <= h_pfn_overflow_counter + 1;
         end
-        // lower 32 bit = 22'h0, wr_idx
+        // Keep the packed CSR 6 ABI. The previously unused CSR 7 exposes all bits.
+        data[7] <= h_pfn_overflow_counter;
         data[6] <= {h_pfn_overflow_counter[15:0], 6'h0, h_pfn_wr_idx_o[9:0], 
                    32'h0};
     endtask

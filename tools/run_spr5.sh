@@ -7,6 +7,7 @@ if [[ $# -gt 0 ]]; then shift; fi
 case "$wppp_mode" in
     simulation)
         wppp_version=26.1
+        export WPPP_FITTED_MODELS=${WPPP_FITTED_MODELS:-/research/yans3/gitdoc/m5_wppp_compile_runs/sim_v3_debug/engine_stall/p0_d92856c_credit_bw.EPOqTRE6/wppp_integration_sim/read_id}
         wppp_cpus=${WPPP_SIM_CPUS:-4}
         wppp_memory=${WPPP_SIM_MEMORY:-16G}
         if [[ $# -eq 0 ]]; then set -- sim-validate; fi

@@ -36,6 +36,7 @@ import wppprefetch_pkg::*;
     // statistics output
     output logic [63:0] prefetch_abt_cnt, // for prefetching stat, abort count
     output logic [63:0] prefetch_ok_cnt,  // for prefetching stat, success count
+    output logic        unmatched_return,
     output logic [63:0] hint_fifo_drop_count,
     output logic [63:0] hint_fifo_full_cycle_count,
     output logic [63:0] hint_fifo_full_episode_count,
@@ -62,25 +63,26 @@ localparam MAX_REQUEST_COUNT = 32'd256; // max prefetch request count
 logic [9:0] curr_rid;
 logic [9:0] next_arid;
 logic [63:0] push_page_addr_r, filter_addr_r;
-logic [31:0] success_count;
+logic [63:0] success_count;
 logic write_lut, read_lut;
 logic range_drop, read_error, response_ready;
-logic [31:0] abort_count;
+logic [63:0] abort_count;
 logic lut_valid, lut_in_use;
-logic [31:0] request_count;
 wppprefetch_rw_state_t filter_state, next_filter_state;
 wppprefetch_rw_pipe_t hb_resp_out; // , filter_out; // stage out
 wppprefetch_rw_pipe_t hb2ncp_pipe; // stage register
 // wppprefetch_rw_pipe_t hb2filter_pipe, filter2ncp_pipe; // stage register
 
 
-assign prefetch_ok_cnt = {32'b00000000, success_count}; // statistics output
-assign prefetch_abt_cnt = {32'b0, abort_count};
+assign prefetch_ok_cnt = success_count;
+assign prefetch_abt_cnt = abort_count;
+// read_lut is the actual WPPP R handshake, after AXI owner routing.
+assign unmatched_return = read_lut && !lut_valid;
 always_ff @(posedge axi4_mm_clk) begin
     if (!axi4_mm_rst_n)
         abort_count <= '0;
     else
-        abort_count <= abort_count + 32'(range_drop) + 32'(read_error);
+        abort_count <= abort_count + 64'(range_drop) + 64'(read_error);
 end
 
 

@@ -13,8 +13,8 @@ from pathlib import Path
 import subprocess
 import tarfile
 
-SOURCE_ROOTS = ("hardware_test_design", "intel_rtile_cxl_top_cxltyp2_ed", "wppp_sim", "wppp_integration_sim", "tools")
-SOURCE_SUFFIXES = {".v", ".sv", ".vh", ".svh", ".vhd", ".vhdl", ".iv", ".qsf", ".qpf", ".qip", ".ip", ".qsys", ".sdc", ".tcl", ".mif", ".hex", ".mem", ".dat", ".srf", ".qdf", ".f", ".py", ".sh", ".stp", ".sld", ".qprs"}
+SOURCE_ROOTS = ("hardware_test_design", "intel_rtile_cxl_top_cxltyp2_ed", "wppp_sim", "wppp_integration_sim", "tools", "verification")
+SOURCE_SUFFIXES = {".v", ".sv", ".vh", ".svh", ".vhd", ".vhdl", ".iv", ".qsf", ".qpf", ".qip", ".ip", ".qsys", ".sdc", ".tcl", ".mif", ".hex", ".mem", ".dat", ".srf", ".qdf", ".f", ".py", ".sh", ".stp", ".sld", ".qprs", ".ready"}
 EXCLUDED_DIRS = {".git", ".workflow", ".qsys_edit", ".bpad", "xcelium.d", "INCA_libs", "WAVE", "__pycache__", "logs", "build", "qdb", "db", "incremental_db", "output_files", "support_logic", "dni", "tmp-clearbox", "work", "libraries"}
 # This table is produced during compilation, rather than supplied to it.
 EXCLUDED_FILES = {"hardware_test_design/cxltyp2_ed_ioaux_right_param_table.hex"}
@@ -62,7 +62,7 @@ def source_paths(repo: Path) -> list[Path]:
                 path = Path(directory) / filename
                 if path.relative_to(repo).as_posix() in EXCLUDED_FILES:
                     continue
-                if filename == "Makefile" or path.suffix.lower() in SOURCE_SUFFIXES:
+                if filename in {"Makefile", "sources.json"} or path.suffix.lower() in SOURCE_SUFFIXES:
                     paths.append(path)
     # Follow the active project's generated QIP dependencies as well, including
     # unusual memory/init extensions that a suffix-based walk would miss.

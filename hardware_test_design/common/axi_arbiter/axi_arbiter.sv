@@ -14,7 +14,9 @@ module axi_arbiter
     axi_ports.aw_resp                 p0_axi_w_ch,
 
     axi_ports.ar_resp                 p1_axi_r_ch,
-    axi_ports.aw_resp                 p1_axi_w_ch
+    axi_ports.aw_resp                 p1_axi_w_ch,
+    output logic [9:0]               read_outstanding,
+    output logic                     credit_fault
 );
 
     // Each level replaces its tag bit on requests and removes it on replies.
@@ -108,6 +110,11 @@ module axi_arbiter
         wire issue = axi_r_ch.arvalid && axi_r_ch.arready;
         wire retire = axi_r_ch.rvalid && axi_r_ch.rready;
 
+        // Observation only. No debug logic on the admission path.
+        assign read_outstanding = outstanding_reads;
+        assign credit_fault = (outstanding_reads > READ_LIMIT) ||
+                              (retire && !issue && outstanding_reads == 0);
+
         // Register the full flag so the counter comparison stays off the AR
         // handshake path. At full, an R handshake reopens AR the next cycle.
         assign read_admit = axi4_mm_rst_n && !full;
@@ -132,6 +139,8 @@ module axi_arbiter
         end
     end else begin : unbounded_inner_merge
         assign read_admit = 1'b1;
+        assign read_outstanding = '0;
+        assign credit_fault = 1'b0;
     end
     assign ar_select_p1 = ar_hold_p1 || !p0_axi_r_ch.arvalid;
 
@@ -185,12 +194,15 @@ module cxl_axi_arbiter (
     axi_ports.ar_resp p0_axi_r_ch,
     axi_ports.aw_resp p0_axi_w_ch,
     axi_ports.ar_resp p1_axi_r_ch,
-    axi_ports.aw_resp p1_axi_w_ch
+    axi_ports.aw_resp p1_axi_w_ch,
+    output logic [9:0] read_outstanding,
+    output logic credit_fault
 );
     axi_ports merged();
     axi_arbiter #(.ARB_BIT_POS(11), .LIMIT_CXL_READS(1'b1)) merge (
         .axi4_mm_clk, .axi4_mm_rst_n, .axi_r_ch, .axi_w_ch(merged.aw_req),
-        .p0_axi_r_ch, .p0_axi_w_ch, .p1_axi_r_ch, .p1_axi_w_ch
+        .p0_axi_r_ch, .p0_axi_w_ch, .p1_axi_r_ch, .p1_axi_w_ch,
+        .read_outstanding, .credit_fault
     );
 
     logic aw_pending, w_pending;

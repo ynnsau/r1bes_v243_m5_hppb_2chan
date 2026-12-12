@@ -21,6 +21,8 @@ module wppp_engine_fifo_reset_tb;
         .hint_fifo_ready(hint_ready), .prefetch_abt_cnt(abort_count), .prefetch_ok_cnt(ok_count)
     );
 
+    wppp_csr_probe probe (.clk,.rst_n,.unmatched(dut.unmatched_return),.ok_count,.abort_count);
+
     int cycle, reads, returns, write_addresses, write_beats;
     int hint_cycle, read_cycle, return_cycle, aw_cycle, w_cycle;
     logic [11:0] last_id;
@@ -126,6 +128,68 @@ module wppp_engine_fifo_reset_tb;
                  data_first, fresh, read_cycle - hint_cycle, aw_cycle - return_cycle, w_cycle - return_cycle);
     endtask
 
+    // Prime near the rollover boundary only in this test. Every increment
+    // after release comes from an actual AXI transfer or rejected fragment.
+    task automatic csr64;
+        repeat(8) @(negedge clk);
+        reset_engine();
+        @(negedge clk);
+        force dut.genblk1.ncp_inst.success_cnt_r = 64'hffff_ffff;
+        force dut.abort_count = 64'hffff_ffff;
+        #0.1;
+        release dut.genblk1.ncp_inst.success_cnt_r;
+        release dut.abort_count;
+        probe.ok1=64'h2_0000_0004;
+        probe.abort1=64'h4_0000_0007;
+        probe.settle();
+        probe.check_read(62,64'h5_0000_0006);
+        probe.check_read(63,64'h3_0000_0003);
+        probe.check_read(95,probe.IMAGE);
+        @(negedge clk);
+        send_hint(BASE);
+        return_line(BASE);
+        send_hint(BASE-64);
+        send_hint(BASE+64);
+        bus.rresp=2'b10;
+        return_line(BASE+64);
+        bus.rresp='0;
+        if (ok_count!==64'h1_0000_0000 || abort_count!==64'h1_0000_0001 ||
+            reads!=2 || write_beats!=1) $fatal(1,"engine rollover miscount ok=%h abort=%h reads=%0d writes=%0d",ok_count,abort_count,reads,write_beats);
+        probe.outstanding0=10'd480;
+        probe.outstanding1=10'd359;
+        probe.settle();
+        probe.check_read(62,64'h5_0000_0008);
+        probe.check_read(63,64'h3_0000_0004);
+        probe.check_read(63,64'h3_0000_0000,8'hf0);
+        probe.check_read(95,probe.IMAGE | (64'd359<<10) | 64'd480);
+        for (int i=0;i<26;i++) probe.check_read(69+i,64'h80000000deadbe00+i);
+        // A duplicate response is unmatched, and the other port reports
+        // a one-cycle credit fault. Both must survive the CDC.
+        @(negedge clk);
+        probe.faults=2'b10;
+        @(negedge clk); probe.faults=0;
+        return_line(BASE+64);
+        probe.outstanding0=0;
+        probe.outstanding1=0;
+        probe.settle();
+        probe.check_write_ignored(95,probe.IMAGE | 64'h0090_0000);
+        probe.check_write_ignored(63,64'h3_0000_0004);
+        probe.pfn_wrap();
+        rst_n=0;
+        probe.ok1=0; probe.abort1=0;
+        repeat(15) @(negedge clk);
+        reset_engine();
+        probe.settle();
+        probe.check_read(62,0);
+        probe.check_read(63,0);
+        probe.check_read(7,0);
+        probe.check_read(95,probe.IMAGE);
+        $display("WPPP_TEST_PASS: RUN_INT_CSR64");
+    endtask
+    initial begin
+        #250000; $fatal(1,"CSR or reset test timed out");
+    end
+
     initial begin
         bus.rvalid = 0;
         bus.rid = '0;
@@ -137,6 +201,10 @@ module wppp_engine_fifo_reset_tb;
         bus.bid = '0;
         bus.bresp = '0;
         bus.buser = '0;
+        if ($test$plusargs("RUN_INT_CSR64")) begin
+            csr64();
+            $finish;
+        end
         reset_engine();
         exercise_reset(1'b1, BASE + 'h20000);
         reset_engine();

@@ -1,14 +1,20 @@
 `timescale 1ns/1ps
-module shared_port #(parameter int PORT=0)(input bit clk, output bit done);
+module shared_port #(parameter int PORT=0, parameter bit TRANSLATED=0)(
+    input bit clk, output bit done,
+    input wire prepared, atc_valid, input wire [63:0] atc_address,
+    input wire [15:0] atc_count, output wire hint_ready
+);
     import mig_params::ACTUAL_MIG_GRP_SIZE;
     localparam int PAGES=ACTUAL_MIG_GRP_SIZE/2, WP_GOAL=8192, HP_GOAL=PAGES*64, CTRL_GOAL=PORT==0 ? 4 : 0;
     localparam int TOTAL=WP_GOAL+HP_GOAL+CTRL_GOAL;
     localparam logic [63:0] HINT='h300000, SRC='h100000, DST='h200000, CTRL='h400000;
     axi_ports pre(), wp(), hp(), ctl(), inner(), mem();
-    bit rst=1, enqueue, new_pair, allow_wp;
+    bit rst=1, direct_enqueue, new_pair, allow_wp;
     logic [63:0] src[PAGES],dst[PAGES];
-    logic [63:0] hint_addr; logic [15:0] hint_len;
-    wire hint_ready;
+    int hinted;
+    wire enqueue = TRANSLATED ? atc_valid : direct_enqueue;
+    wire [63:0] hint_addr = TRANSLATED ? atc_address : HINT + hinted*64;
+    wire [15:0] hint_len = TRANSLATED ? atc_count : 16'd64;
     wire [63:0] pushes,migrations;
     // The release engines, merge order and 256-line HPPB reservations match the board.
     hot_page_push #(.MIG_GRP_SIZE(PAGES)) migration(
@@ -74,7 +80,7 @@ module shared_port #(parameter int PORT=0)(input bit clk, output bit done);
     logic [63:0] addresses[TOTAL],aw_addresses[WP_GOAL+HP_GOAL];
     int payloads[WP_GOAL+HP_GOAL],due[TOTAL];
     bit seen[TOTAL],received[TOTAL],written[TOTAL];
-    int cycle,hinted,issued,arrived,taken,aw,w,b,retired,wp_issued,wp_reads,wp_writes,hp_issued,hp_reads,hp_writes,control_issued,control_reads;
+    int cycle,issued,arrived,taken,aw,w,b,retired,wp_issued,wp_reads,wp_writes,hp_issued,hp_reads,hp_writes,control_issued,control_reads;
     int max_pending,max_hp,max_used,max_wp_debt,overlap,write_stalls,max_overlap_pending;
     int next_even, next_odd=1, first_ar, last_write, order_changes, prev_tag=-1;
     int slot_tag[DEPTH],written_at[DEPTH],popped_at[DEPTH],old_for_new[TOTAL],slot_for_new[TOTAL];
@@ -86,6 +92,8 @@ module shared_port #(parameter int PORT=0)(input bit clk, output bit done);
         int n;
         if (!rst && !done) begin
             cycle++;
+            ck(outer_merge.read_outstanding == issued-taken, "CSR 95 pending count");
+            ck(!outer_merge.credit_fault && !prefetch.unmatched_return, "CSR 95 fault");
             ck(ram_we===in_valid && ram_address===wp_ram,"fit write pins");
             if (enqueue) begin ck(hint_ready,"unexpected fragment"); hinted+=hint_len; end
             if (mem.arvalid && mem.arready) begin
@@ -183,10 +191,8 @@ module shared_port #(parameter int PORT=0)(input bit clk, output bit done);
         ctl.arvalid=(control_issued<CTRL_GOAL && cycle>=25);
         ctl.arid=12'(control_issued); ctl.araddr=CTRL+64*control_issued;
         new_pair=(cycle==(pattern=="delayed_migration" ? 1100 : 12));
-        enqueue=0;
-        if (cycle>=(pattern=="delayed_migration" ? 8 : 170) && hinted<WP_GOAL && hint_ready) begin
-            enqueue=1; hint_addr=HINT+hinted*64; hint_len=64;
-        end
+        direct_enqueue = !TRANSLATED && cycle>=(pattern=="delayed_migration" ? 8 : 170)
+                         && hinted<WP_GOAL && hint_ready;
         even_due=(next_even<issued && due[next_even]<=cycle+1);
         odd_due=(next_odd<issued && due[next_odd]<=cycle+1);
         if (even_due && odd_due)
@@ -210,6 +216,7 @@ module shared_port #(parameter int PORT=0)(input bit clk, output bit done);
         ctl.rready=1; ctl.bready=1; ctl.awvalid=0; ctl.wvalid=0; ctl.arvalid=0; ctl.aruser=0;
         mem.arready=0; mem.awready=0; mem.wready=0; mem.bvalid=0; mem.bid=0;
         repeat(6) @(negedge clk);
+        if (TRANSLATED) wait(prepared);
         rst=0;
         while (!done && cycle<120000) begin
             @(negedge clk);
@@ -219,6 +226,8 @@ module shared_port #(parameter int PORT=0)(input bit clk, output bit done);
                 taken==TOTAL && !valid && !used && !stages) begin
                 ck(!follow_overwrite && issued==TOTAL && arrived==TOTAL && wp_reads==WP_GOAL && wp_writes==WP_GOAL &&
                    hp_reads==HP_GOAL && hp_writes==HP_GOAL && control_reads==CTRL_GOAL && overlap>0,"end-to-end totals");
+                if (TRANSLATED) ck(max_pending==480 && write_stalls>0 && hinted==WP_GOAL,
+                                   "translated pressure, drain or hint count");
                 ck(max_hp<=256 && (!even_extra || order_changes>0),"missing traffic or HPPB bound");
                 for(int j=0;j<TOTAL;j++) ck(seen[j] && received[j] && written[j]==(!ids[j][11] || ids[j][10]),"line identity at drain");
                 $display("MIX name=%s port=%0d budget=%0d wp_W=%0d hp_W=%0d ctrl_R=%0d AR=%0d R=%0d W=%0d peak_pending=%0d peak_ram=%0d peak_hp_reserved=%0d peak_while_both=%0d peak_wp_debt=%0d overlap=%0d r_stall=%0d clocks=%0d reordered=%0d",name,PORT,budget,wp_writes,hp_writes,control_reads,issued,taken,retired,max_pending,max_used,max_hp,max_overlap_pending,max_wp_debt,overlap,write_stalls,last_write-first_ar+1,order_changes);
@@ -232,7 +241,7 @@ module shared_tb;
     bit clk;
     wire a,b;
     always #1.25 clk=!clk;
-    shared_port #(.PORT(0)) port0(clk,a);
-    shared_port #(.PORT(1)) port1(clk,b);
+    shared_port #(.PORT(0)) port0(.clk,.done(a),.prepared(1'b1),.atc_valid(1'b0),.atc_address('0),.atc_count('0));
+    shared_port #(.PORT(1)) port1(.clk,.done(b),.prepared(1'b1),.atc_valid(1'b0),.atc_address('0),.atc_count('0));
     initial begin wait(a && b); $display("EDGE_PASS shared_port_budget both_ports=2"); $finish; end
 endmodule

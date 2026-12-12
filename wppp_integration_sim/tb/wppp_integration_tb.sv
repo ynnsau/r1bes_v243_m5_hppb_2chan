@@ -9,8 +9,8 @@ module wppp_integration_tb #(
     localparam logic [63:0] HINT_PAGE = MEM_BASE + 64'h0010_0000;
     localparam logic [63:0] ATC_OFFSET = 64'h0000_0001_0000_0000;
     localparam logic [33:0] WPPP_SPAN = 34'h0100_0000;
-    localparam int TIMEOUT_CYCLES = 50000;
-    localparam int MAX_DB_REQUESTS = 1024;
+    localparam int TIMEOUT_CYCLES = 80000;
+    localparam int MAX_DB_REQUESTS = 2048;
 
     logic clk;
     logic rst_n;
@@ -690,6 +690,65 @@ module wppp_integration_tb #(
             record_error("incorrect cold/warm page counts");
     endtask
 
+    // Real eight-slot d256 packets. Start on line 63 and traverse every
+    // possible first line in a page, including bank 3 -> 0 and ARID wrap.
+    task automatic run_atc_vector_stream();
+        localparam int LINES = 64*17;
+        logic [63:0] base[2], pa, observed;
+        logic [511:0] hints;
+        base[0] = MEM_BASE + 64'h20fc0;
+        base[1] = MEM_BASE + 64'h83fc0;
+        hints = '0;
+        for (int slot=0; slot<2; slot++) begin
+            hints[64*slot+:64] = packed_atc_hint(base[slot]+ATC_OFFSET, LINES);
+            for (int k=0; k<LINES; k++) begin
+                pa = base[slot]+64*k;
+                host_write(pa, line_pattern(pa,16'h256), 12'(k));
+            end
+        end
+        host_write(HINT_PAGE,hints,12'h600);
+        wait_for_translation_stat(4,36,3000);
+        if (db_read_count_0+db_read_count_1 != 0)
+            record_error("cold vector stream generated reads");
+        fake_cxlip_inst.cpu_sink_0.data_first = 1;
+        fake_cxlip_inst.cpu_sink_0.hold_addresses = 1;
+        for (int batch=0; batch<16; batch++) begin
+            for (int pair=0; pair<4; pair++)
+                for (int slot=0; slot<2; slot++)
+                    hints[(2*pair+slot)*64+:64] =
+                        packed_atc_hint(base[slot]+ATC_OFFSET+64*17*(4*batch+pair),17);
+            host_write(HINT_PAGE,hints,12'(batch));
+            repeat(150) @(negedge clk);
+            if (batch==4) fake_cxlip_inst.cpu_sink_0.hold_addresses = 0;
+        end
+        wait_for_cpu_writes(2*LINES,12000);
+        for (int port=0; port<2; port++) begin
+            for (int k=0; k<LINES; k++) begin
+                // The snooper toggles once at capture and once per slot,
+                // so slot zero switches ports on each eight-slot packet.
+                pa = base[(1-port)^((k/(4*17))%2)]+64*k;
+                observed = port==0 ? db0_req_addr_log[k] : db1_req_addr_log[k];
+                if (observed !== pa) record_error("translated vector read out of sequence");
+                check_cpu_line(port,pa,line_pattern(pa,16'h256));
+            end
+        end
+        check_global_contract(LINES,LINES,LINES,LINES);
+        // Each stream has 64 hints plus 16 split continuations.
+        if (translation_stats[0]!==160 || translation_stats[1]!==36 ||
+            translation_stats[4]!==36 || translation_stats[7]!==0 ||
+            dut.hint_snoop.hint_line_drop_count!==0)
+            record_error($sformatf("vector stats hits=%0d misses=%0d fills=%0d drops=%0d",
+                         translation_stats[0],translation_stats[1],translation_stats[4],translation_stats[7]));
+    endtask
+
+    always @(posedge clk) begin
+        if (USE_ATC && rst_n && (dut.final_arbiter_0.credit_fault ||
+                                 dut.final_arbiter_1.credit_fault ||
+                                 dut.wppp_engine_0.unmatched_return ||
+                                 dut.wppp_engine_1.unmatched_return))
+            record_error("unexpected credit fault or unmatched engine return");
+    end
+
     task automatic run_atc_credit_pressure();
         localparam int MAIN_LINES = 512;
         localparam int EXTRA_HINTS = 96;
@@ -725,6 +784,9 @@ module wppp_integration_tb #(
             record_error("ports did not reach 480 outstanding reads");
             return;
         end
+        if (dut.final_arbiter_0.read_outstanding !== 480 ||
+            dut.final_arbiter_1.read_outstanding !== 480)
+            record_error("credit probes disagree with 480 accepted reads");
         fork
             begin
                 // Record each warm extra hint handed to an engine. Every
@@ -787,6 +849,9 @@ module wppp_integration_tb #(
             end
         end
         check_global_contract(expected[0], expected[1], expected[0], expected[1]);
+        if (dut.final_arbiter_0.read_outstanding !== 0 ||
+            dut.final_arbiter_1.read_outstanding !== 0)
+            record_error("credit probes did not drain");
         $display("CXL credit pressure: 480/port, extra hints=%0d dropped=%0d delivered=%0d pushes=%0d+%0d",
                  EXTRA_HINTS, offered.num(), EXTRA_HINTS-offered.num(), expected[0], expected[1]);
     endtask
@@ -1223,7 +1288,10 @@ module wppp_integration_tb #(
             repeat (8) @(posedge clk);
         end
 
-        if ($test$plusargs("RUN_INT_ATC_CREDIT_PRESSURE")) begin
+        if ($test$plusargs("RUN_INT_ATC_VECTOR_STREAM")) begin
+            active_test = "RUN_INT_ATC_VECTOR_STREAM";
+            run_atc_vector_stream();
+        end else if ($test$plusargs("RUN_INT_ATC_CREDIT_PRESSURE")) begin
             active_test = "RUN_INT_ATC_CREDIT_PRESSURE";
             run_atc_credit_pressure();
         end else if ($test$plusargs("RUN_INT_ATC_ENGINE_STALL")) begin

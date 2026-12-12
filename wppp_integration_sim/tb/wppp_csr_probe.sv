@@ -1,0 +1,77 @@
+`timescale 1ns/1ps
+// Exercise actual production aggregation, held-bus CDC, AVMM read mux and
+// byte masks with unrelated clock edges. The parent generates engine events.
+module wppp_csr_probe (
+    input logic clk, rst_n, unmatched,
+    input logic [63:0] ok_count, abort_count
+);
+    bit csr_clk, read, write, migrate;
+    always #3.93 csr_clk=!csr_clk;
+    logic [63:0] stats[0:25];
+    wire [63:0] exported[0:26], abort_sum, success_sum, result_data;
+    logic [63:0] ok1, abort1;
+    logic [9:0] outstanding0, outstanding1;
+    logic [1:0] faults;
+    logic [21:0] address;
+    logic [7:0] mask;
+    wire valid, waitrequest;
+    wppp_csr_snapshot telemetry(
+        .src_clk(clk),.src_rst_n(rst_n),.dst_clk(csr_clk),.dst_rst_n(rst_n),
+        .src_stats(stats),.abort0(abort_count),.abort1(abort1),
+        .success0(ok_count),.success1(ok1),.outstanding0,.outstanding1,
+        .unmatched({1'b0,unmatched}),.credit_fault(faults),
+        .dst_stats(exported),.abort_sum,.success_sum
+    );
+    ex_default_csr_top csr(
+        .csr_avmm_clk(csr_clk),.csr_avmm_rstn(rst_n),.csr_avmm_waitrequest(waitrequest),
+        .csr_avmm_readdata(result_data),.csr_avmm_readdatavalid(valid),
+        .csr_avmm_writedata('1),.csr_avmm_poison(1'b0),.csr_avmm_address(address),
+        .csr_avmm_write(write),.csr_avmm_read(read),.csr_avmm_byteenable(mask),
+        .afu_clk(clk),.cxlip2iafu_read_eclk_chan0(1'b0),.cxlip2iafu_read_eclk_chan1(1'b0),
+        .cxlip2iafu_write_eclk_chan0(1'b0),.cxlip2iafu_write_eclk_chan1(1'b0),
+        .page_mig_addr_en(migrate),.page_mig_addr('0),
+        .prefetch_abt_cnt(abort_sum),.prefetch_ok_cnt(success_sum),
+        .wppp_translation_status(64'd5),.wppp_translation_stats(exported)
+    );
+    localparam logic [63:0] IMAGE = {16'h5750,8'd1,8'd2,4'd4,
+                                     4'(wppp_atc_config::WARM_HIT_CYCLES),24'b0};
+    initial begin
+        mask='1; address='0; abort1='0; ok1='0;
+        outstanding0='0; outstanding1='0; faults='0;
+        for(int i=0;i<26;i++) stats[i]=64'h80000000deadbe00+i;
+    end
+    task automatic check_read(input int index, input logic [63:0] expected,
+                              input logic [7:0] enables=8'hff);
+        @(negedge csr_clk);
+        address=22'(index*8); read=1; mask=enables;
+        do @(negedge csr_clk); while (waitrequest);
+        if (valid!==1 || result_data!==expected)
+            $fatal(1,"CSR %0d read %h expected %h valid=%b", index,result_data,expected,valid);
+        read=0; mask='1;
+        @(negedge csr_clk);
+    endtask
+    task automatic check_write_ignored(input int index, input logic [63:0] expected);
+        @(negedge csr_clk);
+        address=22'(index*8); write=1;
+        do @(negedge csr_clk); while(waitrequest);
+        write=0;
+        @(negedge csr_clk);
+        check_read(index,expected);
+    endtask
+    task automatic settle;
+        repeat(100) @(negedge clk);
+    endtask
+    task automatic pfn_wrap;
+        // Prime only the counter. Drive the actual buffer to overflow twice.
+        @(negedge csr_clk);
+        force csr.ex_default_csr_avmm_slave_inst.h_pfn_overflow_counter=64'hffff_ffff;
+        #0.1;
+        release csr.ex_default_csr_avmm_slave_inst.h_pfn_overflow_counter;
+        migrate=1;
+        repeat(1025) @(negedge csr_clk);
+        migrate=0;
+        repeat(3) @(negedge csr_clk);
+        check_read(7,64'h1_0000_0001);
+        check_read(6,64'h0001_03ff_0000_0000);
+    endtask
+endmodule

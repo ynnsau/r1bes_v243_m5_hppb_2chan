@@ -29,6 +29,11 @@ sim-atc-directed:
 sim-axi-contention sim-axi-controls sim-axi-repro:
 	$(MAKE) -C wppp_integration_sim/axi_contention $@
 
+.PHONY: sim-shared480
+SHARED480_LOG_DIR ?= logs/shared480_$(RUN_STAMP)
+sim-shared480:
+	python3 -B verification/shared480/run_cases.py --jobs $(JOBS) --out "$(SHARED480_LOG_DIR)"
+
 # Sequential suites plus content-bound evidence for asynchronous compilation.
 sim-validate:
 	python3 tools/run_validation.py --jobs $(JOBS) --notify $(WORKFLOW_NOTIFY)
@@ -114,6 +119,7 @@ help:
 	@echo "  sim-focused     protocol/backpressure regression"
 	@echo "  sim-full        focused tests plus request-ID wrap"
 	@echo "  sim-repro       classify the range-head bug as XFAIL"
+	@echo "  sim-shared480            fitted response FIFOs, HPPB and translated traffic"
 	@echo "  sim-integration-atc      generated-IP ATC cold-miss/fill/hit path"
 	@echo "  sim-atc-directed        translation/flush/pressure/ABI/CDC regression"
 	@echo "  sim-validate            all maintained suites plus known-defect classification"

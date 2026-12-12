@@ -1,12 +1,12 @@
 `timescale 1ns/1ps
-// Focused tests use the production cache/FIFO IP, full 2x16384x8 geometry,
+// Focused tests use the production cache/FIFO IP, full 4x16384x8 geometry,
 // and public translation-stage ports. Hierarchical observations only establish
 // that an externally driven corner case was reached; no DUT state is forced.
 module wppp_atc_directed_tb #(
     parameter int TEST_LATENCY = 440
 );
-    localparam int WARM_HIT_CYCLES = 8;
-    localparam int LOOKUP_TO_RESERVATION = 7;
+    localparam int WARM_HIT_CYCLES = wppp_atc_config::WARM_HIT_CYCLES;
+    localparam int LOOKUP_TO_RESERVATION = WARM_HIT_CYCLES - 1;
     logic clk = 0;
     always #1.25 clk = ~clk;
     logic rst_n = 0;
@@ -93,7 +93,13 @@ module wppp_atc_directed_tb #(
     endtask
     task automatic initialize;
         cycles(5); rst_n=1;
-        wait (!flush_busy); cycles(5);
+        check(dut.CACHE_BANKS == 4 && dut.CACHE_SETS == 16384 && dut.CACHE_WAYS == 8 &&
+              dut.TRANSLATED.cache_inst.TAG_WIDTH == 20, "wrong production ATC geometry");
+        cycles(16383);
+        check(flush_busy, "POR sweep released early");
+        cycles(1);
+        check(!flush_busy, "POR sweep took more than 16384 rows");
+        cycles(5);
         check(status[0], "initial full-geometry cache sweep did not finish");
     endtask
     task automatic timer_reuse;
@@ -147,7 +153,11 @@ module wppp_atc_directed_tb #(
     task automatic flush_cache;
         @(negedge clk); flush_req=1;
         @(negedge clk); flush_req=0;
-        wait(!flush_busy); cycles(5);
+        cycles(16383);
+        check(flush_busy, "flush released early");
+        cycles(1);
+        check(!flush_busy, "flush did not sweep in parallel");
+        cycles(5);
         check(status[2], "flush completion status missing");
     endtask
     task automatic pages;
@@ -279,19 +289,19 @@ module wppp_atc_directed_tb #(
             expect_fragment(i, collision_va(i)-translation_offset, 1);
     endtask
     task automatic replacement;
-        // The highest bank/row is shared; toggling VA[27] changes only the tag.
+        // The highest bank/row is shared; toggling VA[28] changes only the tag.
         for(int i=0;i<9;i++) begin
-            send_hint(64'h27fff000+(64'(i)<<27),1); settle();
+            send_hint(64'h2ffff000+(64'(i)<<28),1); settle();
         end
-        for(int i=1;i<9;i++) send_hint(64'h27fff000+(64'(i)<<27),1);
+        for(int i=1;i<9;i++) send_hint(64'h2ffff000+(64'(i)<<28),1);
         cycles(100);
         check(emissions==8,"eight newest same-set translations must remain resident");
-        for(int i=1;i<9;i++) expect_fragment(i-1,64'h17fff000+(64'(i)<<27),1);
-        send_hint(64'h27fff000,1); cycles(30);
+        for(int i=1;i<9;i++) expect_fragment(i-1,64'h1ffff000+(64'(i)<<28),1);
+        send_hint(64'h2ffff000,1); cycles(30);
         check(stats[1]==10 && emissions==8,"round-robin must evict first of nine tags");
-        settle(); send_hint(64'h2ffff000,1); send_hint(64'h27fff000,1); cycles(40);
+        settle(); send_hint(64'h3ffff000,1); send_hint(64'h2ffff000,1); cycles(40);
         check(stats[1]==11 && emissions==9,"reinsertion must advance round-robin pointer");
-        expect_fragment(8,64'h17fff000,1);
+        expect_fragment(8,64'h1ffff000,1);
         // Neighboring bank and the highest supported VPN tag bit remain distinct.
         send_hint(64'h20001000,1); send_hint(64'h0000800020001000,1); settle();
         send_hint(64'h20001000,1,1); send_hint(64'h0000800020001000,1,1); cycles(40);
@@ -405,8 +415,8 @@ module wppp_atc_directed_tb #(
     task automatic fill_phases;
         logic [63:0] va, before_fill, before_unique;
         int before_emissions;
-        for(int phase=-5;phase<=3;phase++) begin
-            va=64'h70000000+(64'(phase+5)<<12);
+        for(int phase=-LOOKUP_TO_RESERVATION;phase<=3;phase++) begin
+            va=64'h70000000+(64'(phase+LOOKUP_TO_RESERVATION)<<12);
             before_fill=stats[4]; before_unique=stats[3]; before_emissions=emissions;
             send_hint(va,1);
             // Offset by the lookup-to-reservation delay to place the next cache
@@ -431,6 +441,87 @@ module wppp_atc_directed_tb #(
             expect_fragment(before_emissions,va-translation_offset,1);
         end
     endtask
+    // 16 tags per bank at the old 128 MiB alias distance alternate
+    // between two eight-way rows. A 1 GiB cache would thrash here.
+    task automatic capacity;
+        logic [63:0] base, va;
+        int seen;
+        for (int bank=0; bank<4; bank++) begin
+            base = 64'h30000000 + (64'(bank) << 12);
+            seen = emissions;
+            for (int i=0; i<16; i++) begin
+                send_hint(base + (64'(i) << 27), 1);
+                settle();
+            end
+            check(emissions == seen, "false hit during capacity warmup");
+            for (int i=0; i<16; i++) begin
+                va = base + (64'(i) << 27);
+                send_hint(va, 1, i[0]); cycles(20);
+                expect_fragment(seen+i, va-translation_offset, 1, i[0]);
+            end
+            check(emissions==seen+16, "capacity replay missed a resident page");
+            send_hint(base + (64'd16 << 27), 1); settle();
+            check(emissions==seen+16, "seventeenth tag must miss");
+            for (int i=1; i<=16; i++) begin
+                va = base + (64'(i) << 27);
+                send_hint(va,1); cycles(20);
+                expect_fragment(seen+15+i, va-translation_offset, 1);
+            end
+            send_hint(base,1); settle();
+            check(emissions==seen+32, "wrong victim at 256 MiB stride");
+        end
+        check(stats[0]==128 && stats[1]==72 && stats[4]==72,"bank alias hit/miss/fill mismatch");
+        flush_cache();
+        translation_offset=64'h20000000;
+        for (int bank=0; bank<4; bank++) send_hint(64'h30000000 + (bank<<12),1);
+        settle();
+        check(emissions==128 && stats[4]==76,"stale translation survived remap");
+        for (int bank=0; bank<4; bank++) send_hint(64'h30000000 + (bank<<12),1);
+        cycles(65);
+        for (int bank=0; bank<4; bank++) expect_fragment(128+bank,64'h10000000+(bank<<12),1);
+        check(emissions==132,"missing remapped address");
+    endtask
+
+    // Every alignment of each vector length, including 3 -> 0 rollover.
+    task automatic vector_splits;
+        logic [63:0] base, va;
+        int length, first, seen, cold;
+        bit engine;
+        base = 64'h50000000;
+        for (int i=0;i<5;i++) send_hint(base+(i<<12),1);
+        settle();
+        check(stats[4]==5 && !emissions, "vector warmup");
+        for(int d=0;d<2;d++) begin
+            length = d ? 17 : 9;
+            for(int b=0;b<4;b++) for(int offset=0;offset<64;offset++) begin
+                va = base + (b<<12) + (offset<<6);
+                first = (offset+length>64) ? 64-offset : length;
+                seen = emissions;
+                engine = offset[0]^b[0];
+                send_hint(va,length,engine);
+                cycles(40);
+                expect_fragment(seen,va-translation_offset,first,engine);
+                if (first<length)
+                    expect_fragment(seen+1,va-translation_offset+64*first,length-first,engine);
+                check(emissions==seen+1+(first<length), "extra vector fragment");
+            end
+        end
+        // Fresh pairs on distinct rows exercise all four hit/miss combinations.
+        for(int mask=0;mask<4;mask++) begin
+            va = 64'h70003fc0 + (mask<<14);
+            if (mask[0]) send_hint(va,1);
+            if (mask[1]) send_hint(va+64,1);
+            settle();
+            seen=emissions; cold=stats[1];
+            send_hint(va,17,1); settle();
+            if (mask[0]) expect_fragment(seen++,va-translation_offset,1,1);
+            if (mask[1]) expect_fragment(seen++,va+64-translation_offset,16,1);
+            check(emissions==seen && stats[1]==cold+2-int'(mask[0])-int'(mask[1]),
+                  "mixed fragments lost, duplicated or counted twice");
+        end
+        check(stats[5]==0 && stats[6]==0 && stats[7]==0, "vector rejected or dropped");
+    endtask
+
     task automatic hit_latency;
         int before_flush;
         logic [63:0] va;
@@ -438,21 +529,21 @@ module wppp_atc_directed_tb #(
         for (int i = 0; i < 4; i++)
             send_hint(64'h21000040 + (i << 12), 2);
         settle();
-        for (int i = 0; i < 4; i++) begin
-            va = 64'h21000040 + (i << 12);
-            send_hint(va, 2, i[0]);
+        for (int i = 0; i < 8; i++) begin
+            va = 64'h21000040 + ((i & 3) << 12);
+            send_hint(va, 2, i[2]);
             do @(posedge clk); while (!(dut.TRANSLATED.cache_lookup_valid &&
                                         dut.TRANSLATED.cache_lookup_ready));
             // Sample handshakes at rising edges, before nonblocking updates.
             for (int edge_offset = 0; edge_offset < WARM_HIT_CYCLES; edge_offset++) begin
-                check(!out_valid, "engine accepted the warm lookup before N+8");
+                check(!out_valid, "engine accepted the warm lookup before the target edge");
                 @(posedge clk);
             end
-            check(out_valid && out_sel == i[0] && out_address == va-translation_offset &&
-                  out_count == 2, "wrong or missing engine transfer at N+8");
+            check(out_valid && out_sel == i[2] && out_address == va-translation_offset &&
+                  out_count == 2, "wrong or missing engine transfer at the target edge");
         end
         cycles(2);
-        check(emissions == 4, "warm lookups must emit exactly once");
+        check(emissions == 8, "warm lookups must emit exactly once");
         $display("WPPP_ATC_HIT_LATENCY: accepted lookup to ready engine = %0d cycles", WARM_HIT_CYCLES);
         // Cancel an in-flight hit at each new response boundary, before it emits.
         for (int age = 1; age <= WARM_HIT_CYCLES; age++) begin
@@ -604,7 +695,9 @@ module wppp_atc_directed_tb #(
         check(packed_valids==1,"packed compatibility did not decode exactly one hint");
     endtask
     initial begin
-        if($test$plusargs("RUN_ATC_PAGES")) test_name="RUN_ATC_PAGES";
+        if($test$plusargs("RUN_ATC_CAPACITY")) test_name="RUN_ATC_CAPACITY";
+        else if($test$plusargs("RUN_ATC_VECTOR_SPLITS")) test_name="RUN_ATC_VECTOR_SPLITS";
+        else if($test$plusargs("RUN_ATC_PAGES")) test_name="RUN_ATC_PAGES";
         else if($test$plusargs("RUN_ATC_MAX_HINT")) test_name="RUN_ATC_MAX_HINT";
         else if($test$plusargs("RUN_ATC_MSHR")) test_name="RUN_ATC_MSHR";
         else if($test$plusargs("RUN_ATC_MIN_LATENCY")) test_name="RUN_ATC_MIN_LATENCY";
@@ -620,6 +713,8 @@ module wppp_atc_directed_tb #(
         else test_name="RUN_ATC_TIMER_REUSE";
         initialize();
         case(test_name)
+            "RUN_ATC_CAPACITY":capacity();
+            "RUN_ATC_VECTOR_SPLITS":vector_splits();
             "RUN_ATC_PAGES":pages(); "RUN_ATC_MAX_HINT":max_hint();
             "RUN_ATC_HIT_LATENCY":hit_latency();
             "RUN_ATC_MIN_LATENCY":minimum_latency();
@@ -638,10 +733,10 @@ module wppp_atc_min_latency_tb;
     wppp_atc_directed_tb #(.TEST_LATENCY(1)) tb();
 endmodule
 
-// Exercise one lookup per edge directly at the two-bank cache, independently
+// Exercise one lookup per edge directly at the four-bank cache, independently
 // of the translator FSM's single-fragment issue rate.
 module wppp_atc_bank_stream_tb;
-    localparam int RESPONSE_EDGE = 6; // sampling edge after N+5 register update
+    localparam int RESPONSE_EDGE = wppp_atc_config::WARM_HIT_CYCLES - 2;
     logic clk = 0, rst_n = 0, lookup_valid = 0, insert_valid = 0;
     logic [35:0] lookup_vpn = 0, insert_vpn = 0;
     logic [39:0] insert_ppn = 0, lookup_rsp_ppn;
@@ -676,16 +771,16 @@ module wppp_atc_bank_stream_tb;
         end
     end
 
-    task automatic fill(input int tag, input bit bank, input int ppn, input int set_idx=0);
+    task automatic fill(input int tag, input logic [1:0] bank, input int ppn, input int set_idx=0);
         @(negedge clk);
         insert_valid = 1;
-        insert_vpn = (36'(tag) << 15) | (36'(set_idx) << 1) | 36'(bank);
+        insert_vpn = (36'(tag) << 16) | (36'(set_idx) << 2) | 36'(bank);
         insert_ppn = 40'(ppn);
     endtask
-    task automatic lookup(input int tag, input bit bank, input bit hit, input int ppn, input int set_idx=0);
+    task automatic lookup(input int tag, input logic [1:0] bank, input bit hit, input int ppn, input int set_idx=0);
         @(negedge clk);
         lookup_valid = 1;
-        lookup_vpn = (36'(tag) << 15) | (36'(set_idx) << 1) | 36'(bank);
+        lookup_vpn = (36'(tag) << 16) | (36'(set_idx) << 2) | 36'(bank);
         expected_hit = hit;
         expected_ppn = 40'(ppn);
     endtask
@@ -726,6 +821,40 @@ module wppp_atc_bank_stream_tb;
         repeat (RESPONSE_EDGE+2) @(negedge clk);
         if (responses != 34 || commits != 35 || pending.size())
             $fatal(1,"expected 34 responses and 35 commits, got %0d and %0d", responses, commits);
+        // Identical tag and row, unique data. Keep all four bank responses
+        // in flight and include high tag bits plus the first and last rows.
+        for(int bank=0;bank<4;bank++) begin
+            fill(20'h80000,bank[1:0],600+bank,0);
+            fill(20'hfffff,bank[1:0],700+bank,16383);
+        end
+        @(negedge clk); insert_valid=0;
+        repeat(3) @(negedge clk);
+        for (int i=0; i<128; i++) begin
+            if (i[2]) lookup(20'hfffff,i[1:0],1,700+(i%4),16383);
+            else lookup(20'h80000,i[1:0],1,600+(i%4),0);
+            if (i%11 == 7) begin @(negedge clk); lookup_valid=0; end
+        end
+        @(negedge clk); lookup_valid=0;
+        repeat (RESPONSE_EDGE+2) @(negedge clk);
+        if (responses!=162 || commits!=43 || pending.size()) $fatal(1,"four-bank traffic incomplete");
+        // A read of a different bank in the same row may proceed on
+        // both insert edges. The writing bank must stall for both.
+        for(int b=0;b<4;b++) begin
+            fill(40+b,b[1:0],900+b,3);
+            lookup_vpn=(36'(40+b)<<16) | 36'(12+b);
+            #0.1; if (lookup_ready!==0) $fatal(1,"overlooked incoming collision");
+            lookup_vpn[1:0]=2'(b+1);
+            #0.1; if (lookup_ready!==1) $fatal(1,"false cross-bank conflict");
+            @(negedge clk); insert_valid=0;
+            lookup_vpn[1:0]=b[1:0];
+            #0.1; if (lookup_ready!==0) $fatal(1,"overlooked commit collision");
+            lookup_vpn[1:0]=2'(b+1);
+            #0.1; if (lookup_ready!==1) $fatal(1,"false cross-bank commit conflict");
+            lookup(40+b,b[1:0],1,900+b,3);
+            @(negedge clk); lookup_valid=0;
+        end
+        repeat (RESPONSE_EDGE+2) @(negedge clk);
+        if (responses!=166 || commits!=47 || pending.size()) $fatal(1,"collision replay incomplete");
         $display("WPPP_TEST_PASS: RUN_ATC_BANK_STREAM");
         $finish;
     end

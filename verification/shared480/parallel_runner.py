@@ -1,6 +1,7 @@
 """Run the WPPP read-ID experiments in a private Questa library with per-case results."""
 import argparse
 import csv
+import json
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 import os
@@ -197,6 +198,9 @@ def main():
     else:
         failed = run_parallel(out, selected, args.jobs)
     passed = sum(row[0] not in failed for row in selected)
+    results = [{"name": row[0], "status": "FAIL" if row[0] in failed else "PASS"} for row in selected]
+    (out / "summary.json").write_text(json.dumps(
+        {"status": "fail" if failed else "pass", "results": results}, indent=2) + "\n")
     print(f"{passed}/{len(selected)} cases passed: {out}", flush=True)
     if failed:
         raise SystemExit(1)

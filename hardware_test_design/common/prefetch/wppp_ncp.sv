@@ -37,7 +37,7 @@ import wppprefetch_pkg::*;
     output logic                      bready,
 
     input wppprefetch_rw_pipe_t filter2ncp_pipe,
-    output logic [31:0] success_count
+    output logic [63:0] success_count
 );
 
 assign  awlen        = '0   ;
@@ -54,7 +54,7 @@ assign  bready       = '1	; // always ready to accept write response
 
 wppprefetch_rw_state_t ncp_state, next_ncp_state;
 wppprefetch_rw_pipe_t pipe_in_reg;
-logic [31:0] success_cnt_r;
+logic [63:0] success_cnt_r;
 
 assign success_count = success_cnt_r;
 
@@ -171,7 +171,7 @@ import wppprefetch_pkg::*;
 
     input wppprefetch_rw_pipe_t filter2ncp_pipe,
     output logic response_ready,
-    output logic [31:0] success_count
+    output logic [63:0] success_count
 ); // contain mini pipe
 
 /* const */
@@ -191,7 +191,7 @@ assign  bready       = '1	; // always ready to accept write response
 logic full, empty;
 logic fifo_enq, fifo_deq;
 (* preserve_for_debug *) logic [7:0] curr_fifo_size;
-logic [31:0] success_cnt_r;
+logic [63:0] success_cnt_r;
 ncp_fifo_t ncp_fifo_in, ncp_fifo_out;
 logic aw_taken, w_taken, aw_fire, w_fire;
 logic drain_after_reset;

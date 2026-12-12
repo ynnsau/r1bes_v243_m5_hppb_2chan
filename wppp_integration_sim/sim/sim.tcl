@@ -19,7 +19,7 @@ if {$TOP_LEVEL eq "wppp_atc_directed_tb" && "+RUN_ATC_MIN_LATENCY" in $VSIM_PLUS
 if {$TOP_LEVEL eq "wppp_atc_directed_tb" && "+RUN_ATC_BANK_STREAM" in $VSIM_PLUSARGS} {
     lset load_args end wppp_atc_bank_stream_tb_batch_opt
 }
-if {$TOP_LEVEL eq "wppp_atc_integration_tb" && "+RUN_INT_ENGINE_FIFO_RESET" in $VSIM_PLUSARGS} {
+if {$TOP_LEVEL eq "wppp_atc_integration_tb" && ("+RUN_INT_ENGINE_FIFO_RESET" in $VSIM_PLUSARGS || "+RUN_INT_CSR64" in $VSIM_PLUSARGS)} {
     lset load_args end wppp_engine_fifo_reset_tb_batch_opt
 }
 if {$TOP_LEVEL eq "wppp_atc_integration_tb" && "+RUN_INT_ATC_CREDIT_PRESSURE" in $VSIM_PLUSARGS} {

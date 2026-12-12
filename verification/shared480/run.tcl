@@ -1,6 +1,6 @@
 onerror {quit -code 2 -f}
 set here $env(WPPP_EDGE_TB)
-set simroot [file normalize [file join $here ..]]
+set simroot [file normalize [file join $here .. .. wppp_integration_sim]]
 set fh [open [file join $simroot rtl rtl.f] r]
 set sources {}
 while {[gets $fh rel] >= 0} {
@@ -25,9 +25,11 @@ while {[gets $fh line] >= 0} {
 close $fh
 vlib work
 vmap work work
-foreach f {fitted_fifo_0.sv fitted_fifo_1.sv port_fifo.sv} {lappend sources [file join $here $f]}
+foreach f {fitted_fifo_0.sv fitted_fifo_1.sv} {lappend sources [file join $env(WPPP_FITTED_MODELS) $f]}
+lappend sources [file join $here port_fifo.sv]
 set options {}
-if {"shared_tb" in $tops} {
+if {"shared_tb" in $tops || "translated_shared_tb" in $tops} {
+    lappend sources [file join $here shared_tb.sv]
     set common [file normalize [file join $simroot .. hardware_test_design common]]
     set fifo [file join $common ip fifo fifo_hppb]
     lappend sources {*}[glob [file join $fifo fifo_* synth fifo_hppb_fifo_*.v]] [file join $fifo synth fifo_hppb.v] [file join $common hot_page_push hot_page_push.sv]
@@ -36,7 +38,9 @@ if {[info exists env(WPPP_TEST_RESPONSE_DEPTH)] && $env(WPPP_TEST_RESPONSE_DEPTH
     lappend sources [file join $here banked_fifo.sv]
     lappend options +define+HYPOTHETICAL_RD_1024
 }
-foreach top $tops {lappend sources [file join $here ${top}.sv]}
+foreach top $tops {
+    if {$top ne "shared_tb"} {lappend sources [file join $here ${top}.sv]}
+}
 vlog -sv -work work {*}$options {*}$sources
 foreach top $tops {
     vopt -noincr -L altera_mf_ver -L altera_lnsim_ver -L tennm_ver work.$top -o ${top}_opt
